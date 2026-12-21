@@ -1,0 +1,13 @@
+# Secrets — jamais sur GitHub
+.env
+
+# data/planning_livraisons.xlsx est volontairement versionné :
+# données fictives de démo, utiles aux recruteurs pour voir le résultat.
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Logs d'exécution
+logs/*.log
