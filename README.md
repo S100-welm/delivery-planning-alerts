@@ -52,7 +52,7 @@ Détails : [docs/architecture.md](docs/architecture.md)
 ## Installation
 
 ```bash
-git clone https://github.com/<ton-pseudo>/delivery-planning-alerts.git
+git clone https://github.com/S100-welm/delivery-planning-alerts.git
 cd delivery-planning-alerts
 pip install -r requirements.txt
 ```
