@@ -12,15 +12,25 @@ test("serveur saturé : réessaie puis passe au modèle de secours", async () =>
   const appels = [];
   globalThis.fetch = async (url) => {
     appels.push(url.match(/models\/(.*):/)[1]);
-    return url.includes("flash-lite") ? reponse(200, "OK secours") : reponse(503);
+    return url.includes("3.5-flash-lite") ? reponse(200, "OK secours") : reponse(503);
   };
-  assert.equal(await demander("q", "ctx", "cle", "gemini-flash-latest"), "OK secours");
-  assert.deepEqual(appels, ["gemini-flash-latest", "gemini-flash-latest", "gemini-flash-lite-latest"]);
+  assert.equal(await demander("q", "ctx", "cle", "gemini-3.8-flash"), "OK secours");
+  assert.deepEqual(appels, ["gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite"]);
+});
+
+test("modèle introuvable : passe directement au secours", async () => {
+  const appels = [];
+  globalThis.fetch = async (url) => {
+    appels.push(url.match(/models\/(.*):/)[1]);
+    return url.includes("3.5-flash-lite") ? reponse(200, "OK") : reponse(404);
+  };
+  assert.equal(await demander("q", "ctx", "cle", "gemini-3.8-flash"), "OK");
+  assert.deepEqual(appels, ["gemini-3.8-flash", "gemini-3.5-flash-lite"]);
 });
 
 test("clé refusée : pas de nouvelle tentative", async () => {
   let n = 0;
   globalThis.fetch = async () => (n++, reponse(400));
-  await assert.rejects(demander("q", "ctx", "cle", "gemini-flash-latest"), /clé refusée/);
+  await assert.rejects(demander("q", "ctx", "cle", "gemini-3.8-flash"), /clé refusée/);
   assert.equal(n, 1);
 });

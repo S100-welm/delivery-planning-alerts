@@ -6,10 +6,14 @@ const SYSTEME = "Tu es l'assistant d'un exploitant transport (planning de livrai
   "Réponds en français simple, en 4 phrases maximum, sans jargon. " +
   "Appuie-toi uniquement sur les données fournies ; si l'information manque, dis-le.";
 const MAX_LIGNES = 200;
+// Modèles stables précis (pas l'alias « latest », qui suit la version la plus récente et la plus demandée).
+// shortcut: noms valables en décembre 2026, à mettre à jour selon ai.google.dev/gemini-api/docs/deprecations
+const MODELE_DEFAUT = "gemini-3.8-flash";
+const SECOURS = "gemini-3.5-flash-lite"; // plus léger, souvent libre quand le principal sature
 
 export const reglages = {
   get cle() { return localStorage.getItem("assistant.cle") ?? ""; },
-  get modele() { return localStorage.getItem("assistant.modele") || "gemini-flash-latest"; },
+  get modele() { return localStorage.getItem("assistant.modele") || MODELE_DEFAUT; },
   enregistrer(cle, modele) {
     if (cle) localStorage.setItem("assistant.cle", cle.trim()); else localStorage.removeItem("assistant.cle");
     if (modele) localStorage.setItem("assistant.modele", modele.trim()); else localStorage.removeItem("assistant.modele");
@@ -29,7 +33,6 @@ export function contexte(resultat) {
   ].join("\n");
 }
 
-const SECOURS = "gemini-flash-lite-latest"; // modèle plus léger, souvent libre quand le principal sature
 const SURCHARGE = new Set([429, 500, 503]);
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -43,6 +46,7 @@ export async function demander(question, ctx, cle, modele) {
         return await appeler(m, question, ctx, cle);
       } catch (e) {
         erreur = e;
+        if (e.introuvable) break; // modèle absent pour cette clé : on passe directement au secours
         if (!e.surcharge) throw e;
         await pause(1500);
       }
@@ -69,6 +73,7 @@ async function appeler(modele, question, ctx, cle) {
   if (SURCHARGE.has(rep.status)) {
     throw Object.assign(new Error("les serveurs de Google sont saturés, réessaie dans une minute"), { surcharge: true });
   }
+  if (rep.status === 404) throw Object.assign(new Error(`modèle « ${modele} » introuvable, change-le dans les réglages`), { introuvable: true });
   if (!rep.ok) throw new Error(rep.status === 400 || rep.status === 403 ? "clé refusée par Google" : data?.error?.message ?? `erreur ${rep.status}`);
   const texte = data?.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("").trim();
   if (!texte) throw new Error("réponse vide");
