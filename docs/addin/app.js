@@ -3,7 +3,7 @@
 import { analyser, formatDate, messageClient, prochainId } from "./regles.js";
 import { ClasseurDemo } from "./classeur-demo.js";
 import { ClasseurExcel } from "./classeur-excel.js";
-import { contexte, demander, reglages } from "./ia.js";
+import { contexte, demander, demanderEnFile, reglages } from "./ia.js";
 
 const PAUSE_MS = 450;          // laisse le temps de voir la cellule changer
 const CARTES_VISIBLES = 3;     // les autres points restent repliés (non intrusif)
@@ -271,9 +271,12 @@ async function repondre(question) {
     return void p.append(" ", el("button", { type: "button", className: "lien", textContent: "Ouvrir les réglages", onclick: ouvrirReglages }));
   }
   if (!resultat?.kpi) return void dire("Lance d'abord l'analyse avec le bouton en haut.");
-  const attente = ajouter(el("p", { className: "reflexion", textContent: "Réflexion…" }));
+  const attente = ajouter(el("p", { className: "reflexion", textContent: "En attente…" }));
   try {
-    const texte = await demander(question, contexte(resultat), reglages.cle, reglages.modele);
+    const texte = await demanderEnFile(() => {
+      attente.textContent = "Réflexion…";
+      return demander(question, contexte(resultat), reglages.cle, reglages.modele);
+    });
     attente.replaceWith(el("p", { className: "msg", textContent: texte.replace(/\*\*/g, "") }));
   } catch (e) {
     attente.remove();

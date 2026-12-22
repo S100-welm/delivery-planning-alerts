@@ -1,7 +1,7 @@
 // Test de la reprise sur surcharge Gemini (fetch simulé) : node --test tests/
 import test from "node:test";
 import assert from "node:assert/strict";
-import { demander } from "../docs/addin/ia.js";
+import { demander, demanderEnFile } from "../docs/addin/ia.js";
 
 const reponse = (status, texte) => ({
   status, ok: status === 200,
@@ -33,4 +33,24 @@ test("clé refusée : pas de nouvelle tentative", async () => {
   globalThis.fetch = async () => (n++, reponse(400));
   await assert.rejects(demander("q", "ctx", "cle", "gemini-3.8-flash"), /clé refusée/);
   assert.equal(n, 1);
+});
+
+test("gemini-3 : réflexion limitée (LOW) envoyée à l'API", async () => {
+  let corps;
+  globalThis.fetch = async (url, opts) => { corps = JSON.parse(opts.body); return reponse(200, "OK"); };
+  await demander("q", "ctx", "cle", "gemini-3.8-flash");
+  assert.equal(corps.generationConfig.thinkingConfig.thinkingLevel, "LOW");
+});
+
+test("file : une requête à la fois, une erreur ne bloque pas la suivante", async () => {
+  let enVol = 0, maxEnVol = 0, n = 0;
+  globalThis.fetch = async () => {
+    enVol++; maxEnVol = Math.max(maxEnVol, enVol); n++;
+    await new Promise((r) => setTimeout(r, 10));
+    enVol--;
+    return n === 1 ? reponse(400) : reponse(200, "OK");
+  };
+  await assert.rejects(demanderEnFile(() => demander("1", "c", "k", "gemini-3.8-flash")), /clé refusée/);
+  assert.equal(await demanderEnFile(() => demander("2", "c", "k", "gemini-3.8-flash")), "OK");
+  assert.equal(maxEnVol, 1);
 });

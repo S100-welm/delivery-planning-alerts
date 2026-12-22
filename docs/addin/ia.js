@@ -36,6 +36,14 @@ export function contexte(resultat) {
 const SURCHARGE = new Set([429, 500, 503]);
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// File d'attente : une seule requête à la fois, dans l'ordre d'envoi (comme Devin).
+let file = Promise.resolve();
+export function demanderEnFile(tache) {
+  const r = file.then(tache);
+  file = r.catch(() => {});
+  return r;
+}
+
 // Serveurs Google saturés : on réessaie une fois, puis on passe au modèle de secours.
 export async function demander(question, ctx, cle, modele) {
   const modeles = modele === SECOURS ? [modele] : [modele, SECOURS];
@@ -64,6 +72,8 @@ async function appeler(modele, question, ctx, cle) {
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: SYSTEME }] },
         contents: [{ role: "user", parts: [{ text: `${ctx}\n\nQuestion : ${question}` }] }],
+        // Gemini 3 « réfléchit » par défaut, ce qui ralentit chaque réponse ; LOW suffit pour ces questions.
+        ...(modele.startsWith("gemini-3") ? { generationConfig: { thinkingConfig: { thinkingLevel: "LOW" } } } : {}),
       }),
     });
   } catch {
