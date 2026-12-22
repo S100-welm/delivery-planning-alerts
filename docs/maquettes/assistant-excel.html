@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Maquette — Assistant Planning dans Excel en ligne</title>
+<style>
+  :root {
+    --xl: #107C41; --xl-dark: #0B5A2F; --ink: #242424; --muted: #616161; --line: #E1E1E1;
+    --grid: #D4D4D4; --hdr: #F3F3F3; --navy: #1F4E78; --navy-soft: #EAF1F8;
+    --retard: #FFC7CE; --retard-ink: #9C0006; --litige: #FFEB9C; --litige-ink: #7A4F00;
+    --livre: #E2EFDA; --encours: #DDEBF7; --ok: #107C41; --bot: #7B3FC4;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { width: 1440px; height: 900px; font: 13px/1.35 "Segoe UI", system-ui, sans-serif;
+         color: var(--ink); background: #fff; display: grid;
+         grid-template-rows: 48px 34px 64px 30px 1fr 30px 24px; overflow: hidden; }
+
+  /* Barre de titre Excel en ligne */
+  .titlebar { background: var(--xl); color: #fff; display: flex; align-items: center; gap: 14px; padding: 0 14px; }
+  .waffle { width: 20px; height: 20px; display: grid; grid-template-columns: repeat(3, 4px); gap: 3px; }
+  .waffle i { width: 4px; height: 4px; background: #fff; border-radius: 1px; }
+  .appname { font-weight: 600; font-size: 15px; }
+  .doc { font-size: 13px; opacity: .95; }
+  .doc small { opacity: .8; margin-left: 6px; }
+  .search { margin: 0 auto; width: 420px; height: 30px; border-radius: 4px; background: #fff; color: var(--muted);
+            display: flex; align-items: center; padding: 0 10px; gap: 8px; }
+  .avatar { width: 30px; height: 30px; border-radius: 50%; background: #F7C873; color: #5A3A00; font-weight: 600;
+            display: grid; place-items: center; }
+
+  /* Onglets du ruban */
+  .tabs { display: flex; gap: 2px; align-items: flex-end; padding: 0 10px; border-bottom: 1px solid var(--line); background: #FAFAFA; }
+  .tabs span { padding: 7px 10px; color: var(--ink); }
+  .tabs .on { font-weight: 600; color: var(--xl); box-shadow: inset 0 -3px var(--xl); }
+
+  /* Ruban simplifié */
+  .ribbon { display: flex; align-items: center; gap: 6px; padding: 0 12px; border-bottom: 1px solid var(--line); background: #FAFAFA; }
+  .grp { display: flex; align-items: center; gap: 4px; padding: 0 10px; border-right: 1px solid var(--line); height: 44px; }
+  .ico { width: 28px; height: 28px; border-radius: 4px; display: grid; place-items: center; color: #424242; font-size: 13px; }
+  .ico b { font-weight: 700 } .ico u { text-decoration: underline } .ico em { font-style: italic }
+  .font { height: 24px; border: 1px solid #C8C8C8; border-radius: 3px; padding: 0 6px; display: flex; align-items: center; background: #fff; }
+  .addin { margin-left: auto; display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 6px;
+           background: var(--navy-soft); color: var(--navy); font-weight: 600; outline: 1px solid #B9CDE2; }
+  .addin svg { flex: none }
+
+  /* Barre de formule */
+  .formula { display: flex; align-items: center; border-bottom: 1px solid var(--line); }
+  .namebox { width: 90px; height: 100%; display: flex; align-items: center; padding: 0 8px; border-right: 1px solid var(--line); }
+  .fx { padding: 0 10px; color: var(--muted); font-style: italic; border-right: 1px solid var(--line); height: 100%; display: flex; align-items: center; }
+  .fval { padding: 0 10px; }
+
+  /* Zone principale : grille + volet */
+  .main { display: grid; grid-template-columns: 1fr 384px; min-height: 0; }
+  .sheet { overflow: hidden; position: relative; }
+  table { border-collapse: collapse; table-layout: fixed; font-size: 12.5px; }
+  th, td { border: 1px solid var(--grid); height: 24px; padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  thead th { background: var(--hdr); color: #555; font-weight: 400; text-align: center; height: 22px; }
+  tbody th { background: var(--hdr); color: #555; font-weight: 400; width: 40px; text-align: center; }
+  .h td { background: var(--navy); color: #fff; font-weight: 600; text-align: center; }
+  tr.livre td { background: var(--livre); color: #6B6B6B; }
+  tr.retard td { background: var(--retard); }
+  tr.litige td { background: var(--litige); }
+  tr.encours td { background: var(--encours); }
+  td.st-retard { color: var(--retard-ink); font-weight: 600; }
+  td.st-litige { color: var(--litige-ink); font-weight: 600; }
+  td.crit { color: #C00000; font-weight: 700; }
+  td.sel { outline: 2px solid var(--xl); outline-offset: -2px; position: relative; }
+  td.err { background: #FF9999 !important; position: relative; }
+  td.err::after { content: ""; position: absolute; top: 0; right: 0; border: 5px solid transparent;
+                  border-top-color: #C00000; border-right-color: #C00000; }
+  td.fixed { box-shadow: inset 0 0 0 2px var(--ok); }
+  td.live { outline: 2px solid var(--bot); outline-offset: -2px; }
+  /* Curseur de co-édition, comme un collègue dans Excel en ligne */
+  .flag { position: absolute; background: var(--bot); color: #fff; font-size: 11px; font-weight: 600;
+          padding: 2px 7px; border-radius: 3px 3px 3px 0; white-space: nowrap; pointer-events: none; }
+  .flag svg { vertical-align: -2px; margin-right: 4px; }
+
+  /* Volet de l'assistant */
+  .pane { border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; background: #fff; }
+  .pane-hd { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .logo { width: 28px; height: 28px; border-radius: 7px; background: var(--navy); display: grid; place-items: center; }
+  .pane-hd h1 { font-size: 15px; font-weight: 600; }
+  .pane-hd p { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+  .close { margin-left: auto; color: var(--muted); font-size: 18px; }
+
+  .feed { flex: 1; overflow: hidden; padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; }
+  .msg { font-size: 13.5px; line-height: 1.45; }
+  .msg strong { font-weight: 600; }
+
+  .activity { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: #FBFBFB; }
+  .activity h2 { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; display: flex; justify-content: space-between; }
+  .step { display: flex; gap: 8px; align-items: flex-start; padding: 3px 0; font-size: 12.5px; }
+  .step svg { flex: none; margin-top: 2px; }
+  .step.run { color: var(--bot); font-weight: 600; }
+  .step a { color: var(--navy); text-decoration: underline; text-underline-offset: 2px; }
+
+  .card { border: 1px solid #F1B3B9; border-left: 4px solid #C62828; border-radius: 8px; padding: 12px; }
+  .card.q { border-color: #D7C6EE; border-left-color: var(--bot); }
+  .card h3 { font-size: 13.5px; font-weight: 600; margin-bottom: 4px; }
+  .card p { font-size: 12.5px; color: #424242; margin-bottom: 8px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .btn { font: inherit; font-size: 12.5px; padding: 5px 12px; border-radius: 4px; border: 1px solid #C8C8C8; background: #fff; color: var(--ink); }
+  .btn.pri { background: var(--navy); border-color: var(--navy); color: #fff; font-weight: 600; }
+  .btn.ghost { border-color: transparent; color: var(--muted); }
+  .opt { display: flex; gap: 8px; align-items: center; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 4px; font-size: 12.5px; }
+  .opt.on { border-color: var(--bot); background: #F6F0FC; }
+  .radio { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid #8A8A8A; flex: none; }
+  .opt.on .radio { border: 4px solid var(--bot); }
+  .opt small { color: var(--muted); margin-left: auto; }
+
+  .composer { border-top: 1px solid var(--line); padding: 12px 16px 14px; }
+  .input { display: flex; align-items: center; gap: 8px; border: 1px solid #C8C8C8; border-radius: 8px; padding: 9px 10px; color: #8A8A8A; }
+  .send { margin-left: auto; width: 28px; height: 28px; border-radius: 6px; background: var(--navy); display: grid; place-items: center; }
+  .chips { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  .chip { font-size: 11.5px; padding: 3px 9px; border-radius: 12px; background: #F3F3F3; color: #424242; }
+
+  /* Onglets de feuilles + barre d'état */
+  .sheets { display: flex; align-items: stretch; border-top: 1px solid var(--line); background: #FAFAFA; padding-left: 50px; }
+  .sheets span { padding: 6px 14px; color: #424242; border-right: 1px solid var(--line); }
+  .sheets .on { background: #fff; color: var(--xl); font-weight: 600; box-shadow: inset 0 -3px var(--xl); }
+  .status { background: #F3F3F3; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 18px; padding: 0 14px; font-size: 11.5px; color: var(--muted); }
+  .status .r { margin-left: auto; }
+</style>
+</head>
+<body>
+
+<header class="titlebar">
+  <div class="waffle"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <span class="appname">Excel</span>
+  <span class="doc">planning_livraisons.xlsx <small>Enregistré dans OneDrive</small></span>
+  <div class="search">
+    <svg width="14" height="14" viewBox="0 0 16 16"><circle cx="7" cy="7" r="5" fill="none" stroke="#616161" stroke-width="1.6"/><path d="M11 11l4 4" stroke="#616161" stroke-width="1.6"/></svg>
+    Rechercher (Alt + Q)
+  </div>
+  <div class="avatar">MV</div>
+</header>
+
+<nav class="tabs">
+  <span>Fichier</span><span class="on">Accueil</span><span>Insertion</span><span>Partager</span><span>Mise en page</span>
+  <span>Formules</span><span>Données</span><span>Révision</span><span>Affichage</span><span>Aide</span>
+</nav>
+
+<div class="ribbon">
+  <div class="grp"><div class="ico">↶</div><div class="ico">↷</div></div>
+  <div class="grp"><div class="font" style="width:120px">Aptos Narrow</div><div class="font" style="width:44px">11</div></div>
+  <div class="grp"><div class="ico"><b>G</b></div><div class="ico"><em>I</em></div><div class="ico"><u>S</u></div></div>
+  <div class="grp"><div class="ico">≡</div><div class="ico">⊞</div><div class="ico">%</div></div>
+  <div class="grp" style="border:0"><div class="ico">Σ</div><div class="ico">⇅</div></div>
+  <div class="addin">
+    <svg width="18" height="18" viewBox="0 0 20 20"><rect x="1" y="5" width="12" height="9" rx="1.5" fill="#1F4E78"/><path d="M13 8h3l3 3v3h-6z" fill="#1F4E78"/><circle cx="5" cy="16" r="2" fill="#1F4E78"/><circle cx="15" cy="16" r="2" fill="#1F4E78"/></svg>
+    Assistant Planning
+  </div>
+</div>
+
+<div class="formula">
+  <div class="namebox">F7</div><div class="fx">fx</div><div class="fval">Retard</div>
+</div>
+
+<div class="main">
+  <section class="sheet">
+    <table>
+      <colgroup><col style="width:40px"><col style="width:112px"><col style="width:124px"><col style="width:112px"><col style="width:180px"><col style="width:118px"><col style="width:76px"><col style="width:72px"><col style="width:220px"></colgroup>
+      <thead><tr><th></th><th>A</th><th>B</th><th>C</th><th>D</th><th>E</th><th>F</th><th>G</th><th>H</th></tr></thead>
+      <tbody>
+        <tr class="h"><th>1</th><td>ID_Expédition</td><td>Client</td><td>Transporteur</td><td>Adresse_Livraison</td><td>Date_Heure_Prévue</td><td>Statut</td><td>Priorité</td><td>Notes</td></tr>
+        <tr class="livre"><th>2</th><td>EXP-2026-014</td><td>Auchan Retail</td><td>Dachser</td><td>Auchan Valenciennes (59)</td><td>19/12/2026 11:10</td><td>Livré</td><td>Normale</td><td></td></tr>
+        <tr class="livre"><th>3</th><td>EXP-2026-008</td><td>Castorama</td><td>XPO Logistics</td><td>Castorama Douai (59)</td><td>20/12/2026 11:10</td><td>Livré</td><td>Normale</td><td></td></tr>
+        <tr class="livre"><th>4</th><td>EXP-2026-004</td><td>Amazon</td><td>Chronopost</td><td>Amazon Vélizy (78)</td><td>21/12/2026 09:10</td><td>Livré</td><td>Normale</td><td></td></tr>
+        <tr class="litige"><th>5</th><td>EXP-2026-006</td><td>Leroy Merlin</td><td>Kuehne+Nagel</td><td>Leroy Merlin Arras (62)</td><td>22/12/2026 03:10</td><td class="st-litige">Litige</td><td>Haute</td><td>Avarie constatée, réserves sur BL</td></tr>
+        <tr class="retard"><th>6</th><td>EXP-2026-010</td><td>Carrefour Market</td><td>Heppner</td><td>Carrefour Blois (41)</td><td>22/12/2026 06:10</td><td class="st-retard">Retard</td><td>Normale</td><td></td></tr>
+        <tr class="retard"><th>7</th><td>EXP-2026-003</td><td>E.Leclerc</td><td>Dachser</td><td>Leclerc Melun (77)</td><td>22/12/2026 08:10</td><td class="st-retard sel">Retard</td><td>Haute</td><td>Chauffeur injoignable depuis 10h</td></tr>
+        <tr class="retard"><th>8</th><td>EXP-2026-012</td><td>E.Leclerc</td><td>XPO Logistics</td><td>Leclerc Provins (77)</td><td>22/12/2026 09:10</td><td class="st-retard">Retard</td><td>Haute</td><td>Quai bloqué, attente quai 12</td></tr>
+        <tr class="retard"><th>9</th><td>EXP-2026-005</td><td>Auchan Retail</td><td>DB Schenker</td><td>Auchan Calais (62)</td><td>22/12/2026 10:10</td><td class="st-retard">Retard</td><td class="crit">Critique</td><td>Surgelés — chaîne du froid</td></tr>
+        <tr class="encours"><th>10</th><td>EXP-2026-007</td><td>Decathlon</td><td>GEODIS</td><td>Decathlon Évry (91)</td><td>22/12/2026 11:40</td><td>En cours</td><td class="crit">Critique</td><td></td></tr>
+        <tr class="encours"><th>11</th><td class="err">EXP-2026-002</td><td>Intermarché</td><td>XPO Logistics</td><td>Intermarché Lens (62)</td><td>22/12/2026 12:10</td><td class="fixed">En cours</td><td>Haute</td><td></td></tr>
+        <tr><th>12</th><td>EXP-2026-009</td><td>Metro</td><td>Dachser</td><td>Metro Nanterre (92)</td><td>22/12/2026 12:40</td><td>Planifié</td><td>Normale</td><td></td></tr>
+        <tr class="encours"><th>13</th><td>EXP-2026-013</td><td>Amazon</td><td>Chronopost</td><td>Amazon Saran (45)</td><td class="live">22/12/2026 14:10</td><td>En cours</td><td>Haute</td><td></td></tr>
+        <tr><th>14</th><td class="err">EXP-2026-002</td><td>Lidl</td><td>XPO Logistics</td><td>Lidl Arras (62)</td><td>22/12/2026 15:30</td><td>Planifié</td><td>Normale</td><td>Saisi par l'équipe de nuit</td></tr>
+        <tr><th>15</th><td>EXP-2026-001</td><td>Carrefour Market</td><td>GEODIS</td><td>Carrefour Orléans (45)</td><td>22/12/2026 16:10</td><td>Planifié</td><td>Normale</td><td>Palettes frais</td></tr>
+        <tr><th>16</th><td>EXP-2026-011</td><td>Intermarché</td><td>GEODIS</td><td>Intermarché Béthune (62)</td><td>22/12/2026 19:10</td><td>Planifié</td><td>Normale</td><td></td></tr>
+        <tr><th>17</th><td>EXP-2026-015</td><td>Decathlon</td><td>DB Schenker</td><td>Decathlon Créteil (94)</td><td>23/12/2026 07:10</td><td>Planifié</td><td>Normale</td><td>Livraison avant 10h</td></tr>
+        <tr><th>18</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+        <tr><th>19</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+        <tr><th>20</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+        <tr><th>21</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+        <tr><th>22</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+        <tr><th>23</th><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+      </tbody>
+    </table>
+    <!-- Curseur de l'assistant posé sur E13 (co-édition visible) -->
+    <div class="flag" style="left:566px; top:292px">
+      <svg width="10" height="10" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="none" stroke="#fff" stroke-width="1.6" stroke-dasharray="16 6"/></svg>Assistant vérifie…
+    </div>
+  </section>
+
+  <aside class="pane">
+    <div class="pane-hd">
+      <div class="logo"><svg width="16" height="16" viewBox="0 0 20 20"><rect x="1" y="5" width="12" height="9" rx="1.5" fill="#fff"/><path d="M13 8h3l3 3v3h-6z" fill="#fff"/><circle cx="5" cy="16" r="2" fill="#fff"/><circle cx="15" cy="16" r="2" fill="#fff"/></svg></div>
+      <div>
+        <h1>Assistant Planning</h1>
+        <p><span class="dot"></span>IA connectée</p>
+      </div>
+      <span class="close">×</span>
+    </div>
+
+    <div class="feed">
+      <p class="msg">J'ai lu tes <strong>16 livraisons</strong>. <strong>2 points</strong> attendent ta décision.</p>
+
+      <div class="activity">
+        <h2><span>Ce que je fais</span><span>en direct</span></h2>
+        <div class="step"><svg width="14" height="14" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="#107C41"/><path d="M4.5 8.2l2.3 2.3 4.7-4.8" stroke="#fff" stroke-width="1.8" fill="none"/></svg><span>« en cours » corrigé en « En cours » — <a>F11</a></span></div>
+        <div class="step"><svg width="14" height="14" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="#107C41"/><path d="M4.5 8.2l2.3 2.3 4.7-4.8" stroke="#fff" stroke-width="1.8" fill="none"/></svg><span>4 livraisons passées en Retard — <a>F6:F9</a></span></div>
+        <div class="step run"><svg width="14" height="14" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="#7B3FC4" stroke-width="2" stroke-dasharray="26 12"/></svg><span>Contrôle des dates prévues — ligne 13 sur 17</span></div>
+      </div>
+
+      <div class="card">
+        <h3>EXP-2026-003 a 2 h de retard</h3>
+        <p>Leclerc Melun attend sa livraison Dachser depuis 08:10, priorité haute. La note dit « chauffeur injoignable ».</p>
+        <div class="actions">
+          <button class="btn pri">Préparer le message</button>
+          <button class="btn">Voir la ligne</button>
+          <button class="btn ghost">Plus tard</button>
+        </div>
+      </div>
+
+      <div class="card q">
+        <h3>Deux livraisons ont le même numéro</h3>
+        <p>Les lignes 11 et 14 portent toutes les deux EXP-2026-002. Que veux-tu faire ?</p>
+        <div class="opt on"><span class="radio"></span>Renuméroter la ligne 14<small>conseillé</small></div>
+        <div class="opt"><span class="radio"></span>Laisser tel quel et marquer à vérifier</div>
+        <div class="opt"><span class="radio"></span>Autre chose…</div>
+        <div class="actions" style="margin-top:4px"><button class="btn pri">Valider</button></div>
+      </div>
+    </div>
+
+    <div class="composer">
+      <div class="input">Pose une question sur ton planning…
+        <span class="send"><svg width="14" height="14" viewBox="0 0 16 16"><path d="M2 8l12-6-4 12-2-5z" fill="#fff"/></svg></span>
+      </div>
+      <div class="chips"><span class="chip">Transporteur le moins ponctuel ?</span><span class="chip">Résumé du jour</span></div>
+    </div>
+  </aside>
+</div>
+
+<div class="sheets"><span class="on">Planning_Livraisons</span><span>Parametres_Alertes</span><span>Historique_Logs</span><span>Dashboard</span><span>+</span></div>
+<footer class="status"><span>Prêt</span><span>Assistant Planning : 2 décisions en attente</span><span class="r">Moyenne : — &nbsp; Nombre : 1 &nbsp; 100 %</span></footer>
+
+</body>
+</html>

@@ -10,6 +10,26 @@ piloté par un simple fichier Excel.
 > **BTS GTLA** : il relie le métier de l'exploitation transport au développement
 > d'outils numériques.
 
+![Assistant Planning dans Excel : corrections en direct et cartes de décision](docs/captures/assistant-demo.png)
+
+## Assistant dans Excel en ligne
+
+Un volet **Assistant Planning** s'ouvre dans Excel (en ligne ou installé). Il lit
+la feuille `Planning_Livraisons`, corrige en direct les fautes de saisie sans
+risque (casse, espaces, dates tapées en texte) en montrant chaque cellule
+modifiée, puis propose le reste sous forme de cartes : préparer le message au
+client, passer une livraison en retard, renuméroter un doublon… Rien
+d'important n'est modifié sans un clic.
+
+- **Essayer sans Excel (mode démo)** : https://s100-welm.github.io/delivery-planning-alerts/addin/taskpane.html
+- **Installer dans Excel en ligne** : télécharger [`docs/addin/manifest.xml`](docs/addin/manifest.xml),
+  puis dans Excel : *Accueil > Compléments > Plus de paramètres > Charger mon complément*.
+- **IA facultative** : avec une clé Gemini gratuite (réglages ⚙), l'assistant répond
+  aussi aux questions libres. La clé reste dans le navigateur.
+
+Code : HTML/CSS/JavaScript sans framework (`docs/addin/`), Office.js, règles métier
+testées avec `node --test tests/regles.test.mjs`.
+
 ![Fenêtre d'exploitation : KPI, planning coloré, retards par transporteur](docs/captures/interface.png)
 
 ## Le problème métier

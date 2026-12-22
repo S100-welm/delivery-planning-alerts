@@ -66,6 +66,14 @@ test("analyser : colonnes manquantes -> erreur et aucune correction", () => {
   assert.equal(r.corrections.length, 0);
 });
 
+test("analyser : retard Critique avant retard Normale", () => {
+  const r = analyser(ENTETES, [
+    ["EXP-1", "A", "T", serie(-3), "En cours", "Normale", ""],
+    ["EXP-2", "B", "T", serie(-1), "Retard", "Critique", ""],
+  ], MAINTENANT);
+  assert.deepEqual(r.problemes.map((p) => p.id), ["EXP-2", "EXP-1"]);
+});
+
 test("prochainId continue la numérotation", () => {
   assert.equal(prochainId(["EXP-2026-002", "EXP-2026-015", "EXP-2026-009"]), "EXP-2026-016");
 });

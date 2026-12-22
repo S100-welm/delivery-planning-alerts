@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Fichier à charger dans Excel en ligne : Accueil > Compléments > Plus de paramètres > Charger mon complément -->
+<OfficeApp xmlns="http://schemas.microsoft.com/office/appforoffice/1.1"
+           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+           xmlns:bt="http://schemas.microsoft.com/office/officeappbasictypes/1.0"
+           xmlns:ov="http://schemas.microsoft.com/office/taskpaneappversionoverrides"
+           xsi:type="TaskPaneApp">
+  <Id>db5b44a7-855e-41bf-93f4-27f69f842743</Id>
+  <Version>1.0.0.0</Version>
+  <ProviderName>Melvin (S100-welm)</ProviderName>
+  <DefaultLocale>fr-FR</DefaultLocale>
+  <DisplayName DefaultValue="Assistant Planning"/>
+  <Description DefaultValue="Analyse le planning de livraisons, corrige les fautes de saisie et propose les actions à mener."/>
+  <IconUrl DefaultValue="https://s100-welm.github.io/delivery-planning-alerts/addin/icones/icone-32.png"/>
+  <HighResolutionIconUrl DefaultValue="https://s100-welm.github.io/delivery-planning-alerts/addin/icones/icone-64.png"/>
+  <SupportUrl DefaultValue="https://github.com/S100-welm/delivery-planning-alerts"/>
+  <Hosts>
+    <Host Name="Workbook"/>
+  </Hosts>
+  <DefaultSettings>
+    <SourceLocation DefaultValue="https://s100-welm.github.io/delivery-planning-alerts/addin/taskpane.html"/>
+  </DefaultSettings>
+  <Permissions>ReadWriteDocument</Permissions>
+  <VersionOverrides xmlns="http://schemas.microsoft.com/office/taskpaneappversionoverrides" xsi:type="VersionOverridesV1_0">
+    <Hosts>
+      <Host xsi:type="Workbook">
+        <DesktopFormFactor>
+          <GetStarted>
+            <Title resid="Debut.Titre"/>
+            <Description resid="Debut.Description"/>
+            <LearnMoreUrl resid="Debut.Url"/>
+          </GetStarted>
+          <FunctionFile resid="Volet.Url"/>
+          <ExtensionPoint xsi:type="PrimaryCommandSurface">
+            <OfficeTab id="TabHome">
+              <Group id="AssistantPlanning.Groupe">
+                <Label resid="Groupe.Libelle"/>
+                <Icon>
+                  <bt:Image size="16" resid="Icone.16"/>
+                  <bt:Image size="32" resid="Icone.32"/>
+                  <bt:Image size="80" resid="Icone.80"/>
+                </Icon>
+                <Control xsi:type="Button" id="AssistantPlanning.Bouton">
+                  <Label resid="Bouton.Libelle"/>
+                  <Supertip>
+                    <Title resid="Bouton.Libelle"/>
+                    <Description resid="Bouton.Aide"/>
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="Icone.16"/>
+                    <bt:Image size="32" resid="Icone.32"/>
+                    <bt:Image size="80" resid="Icone.80"/>
+                  </Icon>
+                  <Action xsi:type="ShowTaskpane">
+                    <TaskpaneId>AssistantPlanning</TaskpaneId>
+                    <SourceLocation resid="Volet.Url"/>
+                  </Action>
+                </Control>
+              </Group>
+            </OfficeTab>
+          </ExtensionPoint>
+        </DesktopFormFactor>
+      </Host>
+    </Hosts>
+    <Resources>
+      <bt:Images>
+        <bt:Image id="Icone.16" DefaultValue="https://s100-welm.github.io/delivery-planning-alerts/addin/icones/icone-16.png"/>
+        <bt:Image id="Icone.32" DefaultValue="https://s100-welm.github.io/delivery-planning-alerts/addin/icones/icone-32.png"/>
+        <bt:Image id="Icone.80" DefaultValue="https://s100-welm.github.io/delivery-planning-alerts/addin/icones/icone-80.png"/>
+      </bt:Images>
+      <bt:Urls>
+        <bt:Url id="Debut.Url" DefaultValue="https://github.com/S100-welm/delivery-planning-alerts"/>
+        <bt:Url id="Volet.Url" DefaultValue="https://s100-welm.github.io/delivery-planning-alerts/addin/taskpane.html"/>
+      </bt:Urls>
+      <bt:ShortStrings>
+        <bt:String id="Debut.Titre" DefaultValue="Assistant Planning est prêt"/>
+        <bt:String id="Groupe.Libelle" DefaultValue="Planning"/>
+        <bt:String id="Bouton.Libelle" DefaultValue="Assistant Planning"/>
+      </bt:ShortStrings>
+      <bt:LongStrings>
+        <bt:String id="Debut.Description" DefaultValue="Clique sur Assistant Planning dans l'onglet Accueil pour analyser ton planning de livraisons."/>
+        <bt:String id="Bouton.Aide" DefaultValue="Ouvre l'assistant qui vérifie le planning et propose les actions à mener."/>
+      </bt:LongStrings>
+    </Resources>
+  </VersionOverrides>
+</OfficeApp>

@@ -1,0 +1,115 @@
+// Faux classeur pour le mode démo (page ouverte hors d'Excel). Même interface
+// que ClasseurExcel ; dessine une grille façon Excel dans #feuille.
+import { dateVersExcel, excelVersDate } from "./regles.js";
+
+const ENTETES = ["ID_Expédition", "Client", "Transporteur", "Adresse_Livraison", "Date_Heure_Prévue",
+                 "Statut", "Priorité", "Email_Contact", "Notes"];
+const LARGEURS = [112, 124, 112, 176, 124, 84, 76, 190, 230];
+const lettre = (i) => String.fromCharCode(65 + i);
+
+function donnees(maintenant) {
+  const base = new Date(maintenant);
+  base.setMinutes(Math.floor(base.getMinutes() / 10) * 10, 0, 0);
+  const a = (h) => dateVersExcel(new Date(base.getTime() + h * 3600000));
+  const texte = (h) => {
+    const d = new Date(base.getTime() + h * 3600000);
+    const p = (n) => String(n).padStart(2, "0");
+    return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}h${p(d.getMinutes())}`;
+  };
+  return [
+    ["EXP-2026-014", "Auchan Retail", "Dachser", "Auchan Valenciennes (59)", a(-72), "Livré", "Normale", "dispatch@dachser.example", ""],
+    ["EXP-2026-008", "Castorama", "XPO Logistics", "Castorama Douai (59)", a(-48), "Livré", "Normale", "tournee@xpo.example", ""],
+    ["EXP-2026-004", "Amazon", "Chronopost", "Amazon Vélizy (78)", a(-26), "Livré", "Normale", "ops@chronopost.example", ""],
+    ["EXP-2026-006", "Leroy Merlin", "Kuehne+Nagel", "Leroy Merlin Arras (62)", a(-8), "Litige", "Haute", "claims@kuehne-nagel.example", "Avarie constatée, réserves sur le BL"],
+    ["EXP-2026-010", "Carrefour Market", "Heppner", "Carrefour Blois (41)", a(-5), "Retard", "Normale", "", ""],
+    ["EXP-2026-003", "E.Leclerc", "Dachser", "Leclerc Melun (77)", a(-2), "En cours", "Haute", "dispatch@dachser.example", "Chauffeur injoignable depuis 10h"],
+    ["EXP-2026-005", "Auchan Retail", "DB Schenker", "Auchan Calais (62)", a(-1), "Retard", "Critique", "planning@schenker.example", "Surgelés, chaîne du froid"],
+    ["EXP-2026-007", "Decathlon", "GEODIS", "Decathlon Évry (91)", a(0.5), "En cours", "Critique", "exploitation@geodis.example", ""],
+    ["EXP-2026-002", "Intermarché", "XPO Logistics", "Intermarché Lens (62)", a(1.5), "en cours", "Haute", "tournee@xpo.example", ""],
+    ["EXP-2026-009", "Metro", "Dachser", "Metro Nanterre (92)", a(4), "Planifié", "Normale", "dispatch@dachser", ""],
+    ["EXP-2026-013", "Amazon", "Chronopost", "Amazon Saran (45)", texte(5), "En cours", "Haute", "ops@chronopost.example", ""],
+    ["EXP-2026-002", "Lidl", "XPO Logistics", "Lidl Arras (62)", a(6), "Planifié", " Normale", "tournee@xpo.example", "Saisi par l'équipe de nuit"],
+    ["EXP-2026-001", "Carrefour Market", "GEODIS", "Carrefour Orléans (45)", a(8), "Planifié", "Normale", "exploitation@geodis.example", "Palettes frais"],
+    ["EXP-2026-011", "Intermarché", "GEODIS", "Intermarché Béthune (62)", a(10), "Planifié", "Normale", "exploitation@geodis.example", ""],
+    ["EXP-2026-015", "Decathlon", "DB Schenker", "Decathlon Créteil (94)", a(20), "Planifié", "Normale", "planning@schenker.example", "Livraison avant 10h"],
+  ];
+}
+
+function afficher(v, col) {
+  if (col === "Date_Heure_Prévue" && typeof v === "number") {
+    const d = excelVersDate(v), p = (n) => String(n).padStart(2, "0");
+    return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+  return v ?? "";
+}
+
+export class ClasseurDemo {
+  constructor(conteneur, maintenant = new Date()) {
+    this.el = conteneur;
+    this.lignes = donnees(maintenant);
+    this.marques = new Map();
+    this.selection = null;
+    this.rendre();
+  }
+
+  async lire() {
+    return { entetes: [...ENTETES], lignes: this.lignes.map((l) => [...l]) };
+  }
+
+  adresse(ligne, col) {
+    return lettre(ENTETES.indexOf(col)) + ligne;
+  }
+
+  async ecrire(ligne, col, valeur) {
+    this.lignes[ligne - 2][ENTETES.indexOf(col)] = valeur;
+    this.rendre();
+  }
+
+  async marquer(ligne, col, etat) {
+    const cle = this.adresse(ligne, col);
+    if (etat) this.marques.set(cle, etat);
+    else this.marques.delete(cle);
+    this.rendre();
+  }
+
+  async selectionner(ligne, col) {
+    this.selection = this.adresse(ligne, col);
+    this.rendre();
+    this.el.querySelector(`[data-cellule="${this.selection}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
+  }
+
+  rendre() {
+    const table = document.createElement("table");
+    const cols = document.createElement("colgroup");
+    for (const w of [40, ...LARGEURS]) cols.append(Object.assign(document.createElement("col"), { style: `width:${w}px` }));
+    table.append(cols);
+
+    const thead = table.createTHead().insertRow();
+    thead.append(document.createElement("th"));
+    ENTETES.forEach((_, i) => thead.append(Object.assign(document.createElement("th"), { textContent: lettre(i) })));
+
+    const corps = table.createTBody();
+    const titres = corps.insertRow();
+    titres.className = "entetes";
+    titres.append(Object.assign(document.createElement("th"), { textContent: "1" }));
+    ENTETES.forEach((e) => titres.insertCell().textContent = e);
+
+    const total = Math.max(this.lignes.length + 6, 22);
+    for (let i = 0; i < total - 1; i++) {
+      const ligne = i + 2, valeurs = this.lignes[i] ?? [];
+      const tr = corps.insertRow();
+      const statut = String(valeurs[5] ?? "").trim();
+      if (statut) tr.dataset.statut = statut;
+      tr.append(Object.assign(document.createElement("th"), { textContent: ligne }));
+      ENTETES.forEach((col, j) => {
+        const td = tr.insertCell();
+        const cle = lettre(j) + ligne;
+        td.textContent = afficher(valeurs[j], col);
+        td.dataset.cellule = cle;
+        if (this.marques.has(cle)) td.dataset.marque = this.marques.get(cle);
+        if (this.selection === cle) td.classList.add("selection");
+      });
+    }
+    this.el.replaceChildren(table);
+  }
+}

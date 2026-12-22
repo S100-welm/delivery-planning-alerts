@@ -1,0 +1,319 @@
+// Volet « Assistant Planning » : analyse en direct, cartes de décision, questions.
+/* global Office */
+import { analyser, formatDate, messageClient, prochainId } from "./regles.js";
+import { ClasseurDemo } from "./classeur-demo.js";
+import { ClasseurExcel } from "./classeur-excel.js";
+import { contexte, demander, reglages } from "./ia.js";
+
+const PAUSE_MS = 450;          // laisse le temps de voir la cellule changer
+const CARTES_VISIBLES = 3;     // les autres points restent repliés (non intrusif)
+const LIBELLES = { "ID_Expédition": "numéro d'expédition", "Date_Heure_Prévue": "date prévue",
+                   Email_Contact: "email", "Priorité": "priorité", Statut: "statut",
+                   Client: "client", Transporteur: "transporteur" };
+const ICONES = {
+  ok: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#4CC38A" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3.2L13 5"/></svg>',
+  attente: '<svg width="12" height="12" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="#B79AF5" stroke-width="2" stroke-dasharray="26 12"/></svg>',
+  chevron: '<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 2l3 3-3 3"/></svg>',
+};
+
+const $ = (s) => document.querySelector(s);
+const fil = $("#fil");
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+let classeur, resultat = null, enCours = false;
+
+// Crée un élément ; les textes passent par textContent (jamais d'HTML venant du classeur).
+function el(tag, props = {}, ...enfants) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...enfants.filter((x) => x !== null && x !== undefined && x !== false));
+  return e;
+}
+const ajouter = (e) => { fil.append(e); e.scrollIntoView({ block: "nearest", behavior: "smooth" }); return e; };
+const dire = (texte, classe = "") => ajouter(el("p", { className: `msg ${classe}`, textContent: texte }));
+const duree = (min) => (min >= 60 ? `${Math.floor(min / 60)} h${min % 60 ? ` ${String(min % 60).padStart(2, "0")}` : ""}` : `${min} min`);
+
+function lienCellule(ligne, col) {
+  return el("button", { type: "button", className: "lien", textContent: classeur.adresse(ligne, col),
+                        onclick: () => classeur.selectionner(ligne, col) });
+}
+
+// ---------- Analyse en direct ----------
+async function lancerAnalyse() {
+  if (enCours) return;
+  enCours = true;
+  $("#btn-analyser").disabled = true;
+  $("#bilan").hidden = true;
+  fil.replaceChildren(el("p", { className: "reflexion", textContent: "Lecture du planning…" }));
+  try {
+    const donnees = await classeur.lire();
+    fil.replaceChildren();
+    if (!donnees) {
+      dire("Je ne trouve pas la feuille « Planning_Livraisons » dans ce classeur. Ouvre ton planning, ou renomme la feuille, puis relance l'analyse.", "erreur");
+      return;
+    }
+    resultat = analyser(donnees.entetes, donnees.lignes, new Date());
+    if (resultat.erreur) return void dire(resultat.erreur, "erreur");
+
+    const cartes = resultat.problemes.filter((p) => p.type !== "H2");
+    const resume = el("p", { className: "msg" }, "J'ai lu ", el("strong", { textContent: `${resultat.kpi.total} livraisons` }), ". ",
+      cartes.length ? el("strong", { textContent: `${cartes.length} point${cartes.length > 1 ? "s" : ""}` }) : "Rien d'urgent",
+      cartes.length ? (cartes.length > 1 ? " attendent ta décision." : " attend ta décision.") : " à signaler.");
+    ajouter(resume);
+    await corrigerEnDirect(resultat.corrections);
+    if (resultat.problemes.length) dire("Voici ce qui demande ton attention, du plus urgent au moins urgent :");
+    afficherCartes(resultat.problemes);
+  } catch (e) {
+    fil.replaceChildren();
+    dire(`Excel n'a pas répondu (${e.message}). Relance l'analyse avec le bouton en haut.`, "erreur");
+  } finally {
+    enCours = false;
+    $("#btn-analyser").disabled = false;
+  }
+}
+
+// Bloc repliable « Travaille depuis X s » puis « A travaillé X s +N », comme dans Devin.
+async function corrigerEnDirect(corrections) {
+  const debut = Date.now();
+  const titre = el("span", { textContent: "Travaille depuis 0 s" });
+  const ajouts = el("span", { className: "ajouts" });
+  const bloc = el("div", { className: "etapes" });
+  const details = ajouter(el("details", { className: "travail", open: true },
+    el("summary", {}, el("span", { innerHTML: ICONES.chevron }), titre, ajouts), bloc));
+  const reflexion = ajouter(el("p", { className: "reflexion", textContent: "Réflexion…" }));
+  const chrono = setInterval(() => (titre.textContent = `Travaille depuis ${Math.round((Date.now() - debut) / 1000)} s`), 1000);
+  const etape = (texte, ...apres) => {
+    const e = el("div", { className: "etape en-cours" }, el("span", { innerHTML: ICONES.attente }), el("span", {}, texte, ...apres));
+    bloc.append(e);
+    return { fini: () => { e.className = "etape"; e.firstChild.innerHTML = ICONES.ok; } };
+  };
+  try {
+    await travailler(corrections, etape);
+  } finally {
+    clearInterval(chrono);
+    reflexion.remove();
+    titre.textContent = `A travaillé ${Math.max(1, Math.round((Date.now() - debut) / 1000))} s`;
+    if (corrections.length) ajouts.textContent = `+${corrections.length}`;
+    details.open = false;
+  }
+  if (corrections.length) {
+    $("#bilan-texte").replaceChildren(`${corrections.length} cellule${corrections.length > 1 ? "s" : ""} corrigée${corrections.length > 1 ? "s" : ""} `,
+                                      el("b", { textContent: `+${corrections.length}` }));
+    $("#btn-revoir").onclick = () => { details.open = true; details.scrollIntoView({ block: "start", behavior: "smooth" }); };
+    $("#bilan").hidden = false;
+  }
+}
+
+async function travailler(corrections, etape) {
+  if (!corrections.length) etape("Aucune faute de saisie à corriger").fini();
+  for (const c of corrections) {
+    const texte = { "espaces en trop": "Espaces en trop supprimés",
+                    "date tapée en texte": `Date « ${c.avant} » convertie en vraie date` }[c.raison]
+                  ?? `« ${String(c.avant).trim()} » corrigé en « ${c.apres} »`;
+    const e = etape(`${texte} : `, lienCellule(c.ligne, c.col));
+    await classeur.selectionner(c.ligne, c.col);
+    await classeur.marquer(c.ligne, c.col, "live");
+    await pause(PAUSE_MS);
+    await classeur.ecrire(c.ligne, c.col, c.apres, c.col === "Date_Heure_Prévue");
+    await classeur.marquer(c.ligne, c.col, "corrige");
+    e.fini();
+    setTimeout(() => classeur.marquer(c.ligne, c.col, null).catch(() => {}), 1500);
+  }
+  etape("Contrôle des retards, litiges et doublons").fini();
+}
+
+// ---------- Cartes de décision ----------
+function carte({ ton, titre, texte, compacte = false }, ...contenu) {
+  return el("article", { className: `carte ${ton}${compacte ? " compacte" : ""}` },
+    el("h3", { textContent: titre }), texte ? el("p", { textContent: texte }) : null, ...contenu);
+}
+
+// Action à usage unique : désactive la carte au premier clic (évite les doubles écritures).
+function terminer(c, message) {
+  c.querySelectorAll("button:not(.lien), input").forEach((b) => (b.disabled = true));
+  c.classList.add("faite");
+  c.append(el("p", { className: "resultat", textContent: message }));
+}
+
+const btn = (texte, onclick, classe = "") => el("button", { type: "button", className: `btn ${classe}`, textContent: texte, onclick });
+const voir = (p) => btn("Voir la ligne", () => classeur.selectionner(p.ligne, p.col));
+
+function carteProbleme(p) {
+  const l = p.liv;
+  const quand = l._date ? formatDate(l._date) : "?";
+  switch (p.type) {
+    case "RETARD": {
+      const c = carte({ ton: "alerte",
+        titre: p.info.minutes > 0 ? `${p.id} a ${duree(p.info.minutes)} de retard` : `${p.id} est en retard`,
+        texte: `${l.Client ?? "Le client"} attend sa livraison ${l.Transporteur ?? ""} prévue le ${quand}. Priorité ${String(l["Priorité"] ?? "?").toLowerCase()}.${l.Notes ? ` Note : « ${l.Notes} ».` : ""}` });
+      const actions = el("div", { className: "actions" }, btn("Préparer le message", () => preparerMessage(c, l), "pri"));
+      if (l.Statut !== "Retard") {
+        actions.append(btn("Marquer en retard", async () => {
+          terminer(c, `Statut de la ligne ${p.ligne} passé en « Retard ».`);
+          await ecrireEnDirect(p.ligne, "Statut", "Retard");
+        }));
+      }
+      actions.append(voir(p), btn("Plus tard", () => c.remove(), "discret"));
+      c.append(actions);
+      return c;
+    }
+    case "LITIGE": {
+      const c = carte({ ton: "alerte", titre: `${p.id} : litige en cours`,
+        texte: `${l.Client ?? "?"}, transporteur ${l.Transporteur ?? "?"}.${l.Notes ? ` Note : « ${l.Notes} ».` : ""} Pense aux photos, au BL et aux réserves.` });
+      c.append(el("div", { className: "actions" }, btn("Préparer le message", () => preparerMessage(c, l), "pri"), voir(p),
+                  btn("Plus tard", () => c.remove(), "discret")));
+      return c;
+    }
+    case "H2":
+      return carte({ ton: "info", compacte: true, titre: `${p.id} arrive dans ${duree(p.info.minutes)}`,
+        texte: `${l.Client ?? "?"} avec ${l.Transporteur ?? "?"}. Vérifie que le chauffeur est en route.` },
+        el("div", { className: "actions" }, voir(p)));
+    case "DOUBLON":
+      return carteDoublon(p);
+    default: {
+      const textes = {
+        VIDE: [`Ligne ${p.ligne} : ${LIBELLES[p.col] ?? p.col} manquant`, "Sans cette information, je ne peux pas suivre la livraison."],
+        EMAIL: [`Ligne ${p.ligne} : email incorrect`, `« ${l.Email_Contact} » n'est pas une adresse valide.`],
+        VALEUR: [`Ligne ${p.ligne} : ${LIBELLES[p.col] ?? p.col} inconnu`, `« ${l[p.col]} » ne fait pas partie des choix : ${p.info.choix?.join(", ")}.`],
+        DATE: [`Ligne ${p.ligne} : date illisible`, `« ${l["Date_Heure_Prévue"]} » : écris-la sous la forme 22/12/2026 14:30.`],
+      };
+      const [titre, texte] = textes[p.type];
+      return carte({ ton: "info", compacte: true, titre, texte }, el("div", { className: "actions" }, voir(p)));
+    }
+  }
+}
+
+function carteDoublon(p) {
+  const tous = resultat.livraisons.map((l) => l["ID_Expédition"]);
+  const nouveau = prochainId(tous);
+  const nom = `doublon-${p.ligne}`;
+  const choix = (valeur, texte, conseil, coche = false) => el("label", { className: "choix" },
+    el("input", { type: "radio", name: nom, value: valeur, checked: coche }), el("span", { textContent: texte }),
+    conseil ? el("small", { textContent: conseil }) : null);
+  const c = carte({ ton: "question", titre: "Deux livraisons ont le même numéro",
+    texte: `Les lignes ${p.info.lignes.join(" et ")} portent toutes ${p.info.lignes.length > 2 ? "" : "les deux "}${p.id}. Que veux-tu faire ?` },
+    choix("renumeroter", `Renuméroter la ligne ${p.ligne} en ${nouveau}`, "conseillé", true),
+    choix("laisser", "Laisser tel quel"),
+    choix("autre", "Autre chose…"));
+  c.append(el("div", { className: "actions" }, btn("Valider", async () => {
+    const v = c.querySelector(`input[name="${nom}"]:checked`)?.value;
+    if (v === "autre") return void $("#question").focus();
+    if (v === "laisser") return terminer(c, "D'accord, je n'y touche pas.");
+    terminer(c, `Ligne ${p.ligne} renumérotée en ${nouveau}.`);
+    resultat.livraisons.push({ "ID_Expédition": nouveau }); // pour que le prochain doublon prenne le numéro suivant
+    await ecrireEnDirect(p.ligne, "ID_Expédition", nouveau);
+  }, "pri"), voir(p)));
+  return c;
+}
+
+async function ecrireEnDirect(ligne, col, valeur) {
+  try {
+    await classeur.selectionner(ligne, col);
+    await classeur.marquer(ligne, col, "live");
+    await pause(PAUSE_MS);
+    await classeur.ecrire(ligne, col, valeur);
+    await classeur.marquer(ligne, col, "corrige");
+    setTimeout(() => classeur.marquer(ligne, col, null).catch(() => {}), 1500);
+  } catch (e) {
+    dire(`Je n'ai pas pu modifier ${classeur.adresse(ligne, col)} (${e.message}).`, "erreur");
+  }
+}
+
+function preparerMessage(c, liv) {
+  if (c.querySelector(".message-client")) return;
+  const texte = el("textarea", { className: "message-client", value: messageClient(liv), ariaLabel: "Message au client" });
+  const copier = btn("Copier", async () => {
+    try { await navigator.clipboard.writeText(texte.value); }
+    catch { texte.select(); document.execCommand("copy"); } // presse-papiers bloqué dans certains volets Office
+    copier.textContent = "Copié";
+  }, "pri");
+  const sujet = encodeURIComponent(texte.value.split("\n")[0].replace(/^Objet : /, ""));
+  const corps = encodeURIComponent(texte.value.split("\n").slice(2).join("\n"));
+  const mail = el("a", { className: "btn", textContent: "Ouvrir ma messagerie", target: "_blank",
+                         href: `mailto:${liv.Email_Contact ?? ""}?subject=${sujet}&body=${corps}` });
+  c.querySelector(".actions").before(texte, el("div", { className: "actions", style: "margin-bottom:8px" }, copier, mail));
+}
+
+function afficherCartes(problemes) {
+  const cartes = problemes.map(carteProbleme);
+  cartes.slice(0, CARTES_VISIBLES).forEach(ajouter);
+  const reste = cartes.slice(CARTES_VISIBLES);
+  if (!reste.length) return;
+  const plus = ajouter(btn(`Afficher ${reste.length} autre${reste.length > 1 ? "s" : ""} point${reste.length > 1 ? "s" : ""}`, () => {
+    plus.replaceWith(...reste);
+  }, "plus"));
+}
+
+// ---------- Questions ----------
+function reponseGuidee(q) {
+  const k = resultat?.kpi;
+  if (!k) return "Lance d'abord l'analyse avec le bouton en haut.";
+  const s = q.toLowerCase();
+  if (s.includes("transporteur") || s.includes("ponctuel")) {
+    const liste = Object.entries(k.parTransporteur);
+    if (!liste.length) return "Aucun transporteur n'a de retard en ce moment.";
+    const max = liste[0][1], pires = liste.filter(([, n]) => n === max).map(([nom]) => nom);
+    const r = `retard${max > 1 ? "s" : ""}`;
+    return pires.length === 1 ? `${pires[0]} a le plus de retards en ce moment (${max}).`
+      : `${pires.slice(0, -1).join(", ")} et ${pires.at(-1)} ont chacun ${max} ${r} en ce moment.`;
+  }
+  if (s.includes("résumé") || s.includes("resume") || s.includes("bilan")) {
+    return `${k.total} livraisons : ${k.livrees} livrées, ${k.retards} en retard, ${k.litiges} litige${k.litiges > 1 ? "s" : ""}. ` +
+           `Ponctualité : ${k.otd ?? "pas encore calculable"}${k.otd !== null ? " %" : ""}.`;
+  }
+  return null;
+}
+
+async function repondre(question) {
+  dire(question, "moi");
+  const guidee = reponseGuidee(question);
+  if (!reglages.cle) {
+    if (guidee) return void dire(guidee);
+    const p = dire("Pour répondre aux questions libres, active l'IA dans les réglages. Sans IA, essaie les suggestions ci-dessous.");
+    return void p.append(" ", el("button", { type: "button", className: "lien", textContent: "Ouvrir les réglages", onclick: ouvrirReglages }));
+  }
+  if (!resultat?.kpi) return void dire("Lance d'abord l'analyse avec le bouton en haut.");
+  const attente = ajouter(el("p", { className: "reflexion", textContent: "Réflexion…" }));
+  try {
+    const texte = await demander(question, contexte(resultat), reglages.cle, reglages.modele);
+    attente.replaceWith(el("p", { className: "msg", textContent: texte.replace(/\*\*/g, "") }));
+  } catch (e) {
+    attente.remove();
+    dire(`IA indisponible : ${e.message}.${guidee ? ` ${guidee}` : ""}`, guidee ? "" : "erreur");
+  }
+}
+
+// ---------- Réglages ----------
+function majEtatIA() {
+  const on = Boolean(reglages.cle);
+  $("#etat-ia").classList.toggle("ia-on", on);
+  $("#etat-ia span:last-child").textContent = on ? "IA connectée" : "Mode guidé";
+}
+function ouvrirReglages() {
+  const f = $("#reglages");
+  f.hidden = !f.hidden;
+  $("#btn-reglages").setAttribute("aria-expanded", String(!f.hidden));
+  if (!f.hidden) { $("#cle").value = reglages.cle; $("#modele").value = localStorage.getItem("assistant.modele") ?? ""; $("#cle").focus(); }
+}
+
+function demarrer(dansExcel) {
+  document.body.classList.toggle("demo", !dansExcel);
+  classeur = dansExcel ? new ClasseurExcel() : new ClasseurDemo($("#feuille"));
+  $("#btn-analyser").onclick = lancerAnalyse;
+  $("#btn-reglages").onclick = ouvrirReglages;
+  $("#etat-ia").onclick = ouvrirReglages;
+  $("#reglages").onsubmit = (e) => { e.preventDefault(); reglages.enregistrer($("#cle").value, $("#modele").value); majEtatIA(); ouvrirReglages(); };
+  $("#btn-oublier").onclick = () => { reglages.enregistrer("", ""); majEtatIA(); ouvrirReglages(); };
+  $("#composer").onsubmit = (e) => {
+    e.preventDefault();
+    const q = $("#question").value.trim();
+    if (!q) return;
+    $("#question").value = "";
+    repondre(q);
+  };
+  document.querySelectorAll(".puce").forEach((p) => (p.onclick = () => repondre(p.dataset.question)));
+  majEtatIA();
+  lancerAnalyse();
+}
+
+// Hors d'Excel (ou si office.js n'a pas pu se charger) : mode démo.
+if (typeof Office === "undefined") demarrer(false);
+else Office.onReady((info) => demarrer(info.host === Office.HostType.Excel));

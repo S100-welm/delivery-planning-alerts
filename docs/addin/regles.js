@@ -103,7 +103,8 @@ export function analyser(entetes, lignes, maintenant, horizonH = 2) {
     problemes.push({ type: "DOUBLON", ligne: dernier.ligne, col: "ID_Expédition", id, liv: dernier,
                      info: { lignes: groupe.map((l) => l.ligne) } });
   }
-  problemes.sort((a, b) => ORDRE.indexOf(a.type) - ORDRE.indexOf(b.type) || a.ligne - b.ligne);
+  const urgence = (p) => PRIORITES.length - PRIORITES.indexOf(p.liv["Priorité"]); // Critique d'abord
+  problemes.sort((a, b) => ORDRE.indexOf(a.type) - ORDRE.indexOf(b.type) || urgence(a) - urgence(b) || a.ligne - b.ligne);
   return { corrections, problemes, kpi: calculerKpi(livs), livraisons: livs };
 }
 
