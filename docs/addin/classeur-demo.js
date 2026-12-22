@@ -90,10 +90,7 @@ export class ClasseurDemo {
 
   async ecrireAdresse(adresse, valeur) {
     const avant = await this.lireAdresse(adresse);
-    const j = adresse.charCodeAt(0) - 65;
-    const ligne = parseInt(adresse.slice(1), 10) - 2;
-    if (ligne < this.lignes.length) this.lignes[ligne][j] = valeur;
-    else this.extras.set(adresse, valeur);
+    this._ecrireCellule(adresse, valeur);
     this.selection = adresse;
     this.rendre();
     return avant;
@@ -110,19 +107,40 @@ export class ClasseurDemo {
     this.rendre();
   }
 
-  // Colore une plage (« F2:F16 ») ; renvoie un snapshot par cellule pour « Tout annuler ».
-  async colorerPlage(plage, { fond, encre, gras }) {
+  // Adresses d'une plage « F34:H38 » (colonnes à une lettre en démo).
+  _plageAdresses(plage) {
     const cell = (s) => ({ c: s.charCodeAt(0) - 65, l: parseInt(s.slice(1), 10) });
     const [a, b = a] = plage.split(":");
     const p = cell(a), q = cell(b);
+    const out = [];
+    for (let l = p.l; l <= q.l; l++) for (let c = p.c; c <= q.c; c++) out.push(String.fromCharCode(65 + c) + l);
+    return out;
+  }
+
+  _ecrireCellule(adresse, valeur) {
+    const j = adresse.charCodeAt(0) - 65;
+    const ligne = parseInt(adresse.slice(1), 10) - 2;
+    if (ligne < this.lignes.length) this.lignes[ligne][j] = valeur;
+    else this.extras.set(adresse, valeur);
+  }
+
+  // Colore une plage (« F2:F16 ») ; renvoie un snapshot par cellule pour « Tout annuler ».
+  async colorerPlage(plage, { fond, encre, gras }) {
+    const adresses = this._plageAdresses(plage);
     const faits = [];
-    for (let l = p.l; l <= q.l; l++) {
-      for (let c = p.c; c <= q.c; c++) {
-        const adresse = String.fromCharCode(65 + c) + l;
-        faits.push({ adresse, snap: await this.lireAdresse(adresse) });
-      }
-    }
+    for (const adresse of adresses) faits.push({ adresse, snap: await this.lireAdresse(adresse) });
     for (const { adresse } of faits) this.styles.set(adresse, { fond, encre, gras });
+    this.rendre();
+    return faits;
+  }
+
+  // Écrit la même valeur dans toute la plage ; snapshot par cellule pour « Tout annuler ».
+  async ecrirePlage(plage, valeur) {
+    const adresses = this._plageAdresses(plage);
+    const faits = [];
+    for (const adresse of adresses) faits.push({ adresse, snap: await this.lireAdresse(adresse) });
+    for (const { adresse } of faits) this._ecrireCellule(adresse, valeur);
+    this.selection = adresses[0];
     this.rendre();
     return faits;
   }

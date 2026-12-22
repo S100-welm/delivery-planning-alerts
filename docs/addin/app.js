@@ -407,6 +407,42 @@ function avecAnnulation(c, faits) {
   c.append(annuler);
 }
 
+// ---------- Carte « colorer la sélection » ----------
+// « mets la cellule en bleu » avec une plage jointe → colorer toute la plage.
+const COULEURS = { bleu: "#BDD7EE", rouge: "#FFC7CE", vert: "#C6EFCE", jaune: "#FFEB9C",
+                   orange: "#F8CBAD", violet: "#D8B5F0", rose: "#FFC7E1", gris: "#D9D9D9",
+                   turquoise: "#BDEBE7", marron: "#C5A687", blanc: "#FFFFFF", noir: "#262626" };
+const VERBE_COLORER = /colorie|colorer|colore|couleur/i;
+
+function carteCouleurSiBesoin(q) {
+  if (!selectionLibre) return false;
+  const s = q.toLowerCase();
+  const nom = Object.keys(COULEURS).find((c) => new RegExp(`\\b${c}`).test(s));
+  // « mets en bleu » : verbe d'écriture + couleur ; « colorie la case » : verbe couleur seul.
+  if (!(nom && INTENT_ECRIRE.test(s)) && !VERBE_COLORER.test(s)) return false;
+  const plage = selectionLibre.adresse;
+  const champ = el("input", { type: "text", className: "champ", value: nom ? COULEURS[nom] : "",
+                              placeholder: "bleu, #BDD7EE…", ariaLabel: "Couleur à appliquer" });
+  const c = carte({ ton: "question", titre: `Colorer ${plage}`,
+    texte: `Toute la sélection (${plage}) sera colorée.` }, champ);
+  c.append(el("div", { className: "actions" },
+    btn("Colorer", async () => {
+      const fond = COULEURS[champ.value.trim().toLowerCase()] ?? champ.value.trim();
+      if (!/^#[0-9A-Fa-f]{6}$/.test(fond)) { champ.focus(); return dire(`« ${champ.value} » n'est pas une couleur reconnue — essaie un nom (bleu, rouge…) ou un code #AABBCC.`); }
+      try {
+        const faits = await classeur.colorerPlage(plage, { fond, encre: fond === "#262626" ? "#FFFFFF" : undefined });
+        terminer(c, `${plage} coloré${fond in Object.values(COULEURS) ? "" : ` en ${fond}`}.`);
+        avecAnnulation(c, faits);
+      } catch (e) {
+        dire(`Je n'ai pas pu colorer ${plage} (${e.message}).`, "erreur");
+      }
+    }, "pri"),
+    btn("Non merci", () => terminer(c, "D'accord, rien n'est modifié."), "discret")));
+  ajouter(c);
+  champ.focus();
+  return true;
+}
+
 // ---------- Filet de sécurité « écrire dans la sélection » ----------
 // Si l'utilisateur demande une écriture et qu'une sélection est jointe, on
 // affiche la carte d'écriture même sans réponse ACTION de l'IA (ou sans clé).
@@ -426,9 +462,9 @@ function carteEcritureSiBesoin(q) {
                               placeholder: "Valeur à écrire", ariaLabel: `Valeur pour ${premiere}` });
   const c = carte({ ton: "question",
     titre: `Écrire dans ${premiere}`,
-    texte: n > 1 ? `Ta sélection fait ${n} cellules : seule ${premiere} sera modifiée.` : null }, champ);
+    texte: n > 1 ? `Ta sélection fait ${n} cellules.` : null }, champ);
   c.append(el("div", { className: "actions" },
-    btn("Écrire", async () => {
+    btn(`Écrire${n > 1 ? ` dans ${premiere}` : ""}`, async () => {
       if (!champ.value) return void champ.focus();
       try {
         const avant = await classeur.ecrireAdresse(premiere, champ.value);
@@ -438,6 +474,16 @@ function carteEcritureSiBesoin(q) {
         dire(`Je n'ai pas pu écrire en ${premiere} (${e.message}).`, "erreur");
       }
     }, "pri"),
+    ...(n > 1 ? [btn(`Écrire partout (${n} cellules)`, async () => {
+      if (!champ.value) return void champ.focus();
+      try {
+        const faits = await classeur.ecrirePlage(sel.adresse, champ.value);
+        terminer(c, `« ${champ.value} » écrit dans ${n} cellules (${sel.adresse}).`);
+        avecAnnulation(c, faits);
+      } catch (e) {
+        dire(`Je n'ai pas pu écrire dans ${sel.adresse} (${e.message}).`, "erreur");
+      }
+    }, "discret")] : []),
     btn("Non merci", () => terminer(c, "D'accord, rien n'est modifié."), "discret")));
   ajouter(c);
   champ.focus();
@@ -489,9 +535,9 @@ async function repondre(question) {
   dire(question, "moi");
   if (selectionLibre) dire(`↳ avec la sélection ${selectionLibre.adresse}`, "dim");
   const guidee = reponseGuidee(question);
+  if (carteCouleurSiBesoin(question) || carteEcritureSiBesoin(question)) return;
   if (resultat?.kpi && repondreStyle(question.toLowerCase())) return;
   if (!reglages.cle) {
-    if (carteEcritureSiBesoin(question)) return;
     if (guidee) return void dire(guidee);
     const p = dire("Pour répondre aux questions libres, active l'IA dans les réglages. Sans IA, essaie les suggestions ci-dessous.");
     return void p.append(" ", el("button", { type: "button", className: "lien", textContent: "Ouvrir les réglages", onclick: ouvrirReglages }));
@@ -508,7 +554,7 @@ async function repondre(question) {
     const { valides, refusees } = validerActions(actions);
     if (refusees.length) dire(`${refusees.length} action(s) proposée(s) par l'IA refusée(s) : non autorisée(s) ou invalide(s).`);
     if (valides.length) ajouter(carteActionIA(valides));
-    else carteEcritureSiBesoin(question);
+    else if (!carteCouleurSiBesoin(question)) carteEcritureSiBesoin(question);
   } catch (e) {
     attente.remove();
     dire(`IA indisponible : ${e.message}.${guidee ? ` ${guidee}` : ""}`, guidee ? "" : "erreur");

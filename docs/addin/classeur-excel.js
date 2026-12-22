@@ -112,32 +112,49 @@ export class ClasseurExcel {
     });
   }
 
+  // Snapshot de chaque cellule d'une plage, en deux syncs (≤ 200 cellules).
+  async _snapshotPlage(ctx, pl) {
+    pl.load("rowCount,columnCount");
+    await ctx.sync();
+    const cellules = [];
+    for (let i = 0; i < pl.rowCount; i++) {
+      for (let j = 0; j < pl.columnCount; j++) {
+        const c = pl.getCell(i, j);
+        c.load("formulas,numberFormat,address");
+        c.format.fill.load("color");
+        c.format.font.load("color,bold");
+        cellules.push(c);
+      }
+    }
+    await ctx.sync();
+    return cellules.map((c) => ({
+      adresse: c.address.split("!").pop(),
+      snap: { formule: c.formulas[0]?.[0], nombre: c.numberFormat[0]?.[0],
+              fond: c.format.fill.color, encre: c.format.font.color, gras: c.format.font.bold },
+    }));
+  }
+
   // Colore une plage ; renvoie un snapshot par cellule pour « Tout annuler ».
   async colorerPlage(plage, { fond, encre, gras }) {
     return Excel.run(async (ctx) => {
       const pl = ctx.workbook.worksheets.getItem(FEUILLE).getRange(plage);
-      pl.load("rowCount,columnCount");
-      await ctx.sync();
-      const cellules = [];
-      for (let i = 0; i < pl.rowCount; i++) {
-        for (let j = 0; j < pl.columnCount; j++) {
-          const c = pl.getCell(i, j);
-          c.load("formulas,numberFormat,address");
-          c.format.fill.load("color");
-          c.format.font.load("color,bold");
-          cellules.push(c);
-        }
-      }
-      await ctx.sync();
+      const faits = await this._snapshotPlage(ctx, pl);
       if (fond) pl.format.fill.color = fond;
       if (encre) pl.format.font.color = encre;
       if (gras !== undefined) pl.format.font.bold = gras;
       await ctx.sync();
-      return cellules.map((c) => ({
-        adresse: c.address.split("!").pop(),
-        snap: { formule: c.formulas[0]?.[0], nombre: c.numberFormat[0]?.[0],
-                fond: c.format.fill.color, encre: c.format.font.color, gras: c.format.font.bold },
-      }));
+      return faits;
+    });
+  }
+
+  // Écrit la même valeur dans toute la plage ; snapshot par cellule pour « Tout annuler ».
+  async ecrirePlage(plage, valeur) {
+    return Excel.run(async (ctx) => {
+      const pl = ctx.workbook.worksheets.getItem(FEUILLE).getRange(plage);
+      const faits = await this._snapshotPlage(ctx, pl);
+      pl.formulas = Array.from({ length: pl.rowCount }, () => Array(pl.columnCount).fill(valeur));
+      await ctx.sync();
+      return faits;
     });
   }
 
