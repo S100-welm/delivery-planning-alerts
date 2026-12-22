@@ -152,3 +152,11 @@ body[data-theme="clair"] #btn-theme .soleil, body:not([data-theme="clair"]) #btn
   *, *::before { animation: none !important; transition: none !important; }
 }
 .feuille td.critique { font-weight: 700; color: #c00000; }
+.outils-gauche { display: flex; align-items: center; gap: 6px; }
+.btn-plus { width: 26px; height: 26px; border: 1px solid var(--line-2); border-radius: 6px; background: none; color: var(--muted); cursor: pointer; display: grid; place-items: center; }
+.btn-plus:hover { color: var(--txt-fort); background: var(--bg-3); }
+.composer { position: relative; }
+.menu { position: absolute; left: 12px; right: 12px; bottom: 100%; margin-bottom: 4px; background: var(--bg-2); border: 1px solid var(--line-2); border-radius: 10px; padding: 6px; z-index: 30; box-shadow: 0 10px 28px rgba(0,0,0,.35); }
+.menu-item { display: block; width: 100%; text-align: left; padding: 7px 10px; border: 0; border-radius: 6px; background: none; color: var(--txt); font-size: 13px; cursor: pointer; }
+.menu-item small { display: block; color: var(--muted); font-size: 11.5px; }
+.menu-item:hover { background: var(--bg-3); color: var(--txt-fort); }

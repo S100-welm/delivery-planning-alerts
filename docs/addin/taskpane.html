@@ -68,12 +68,18 @@
         <label for="question" class="masque">Ta question</label>
         <input id="question" type="text" autocomplete="off" placeholder="Pose une question sur ton planning…">
         <div class="outils">
-          <button type="button" id="etat-ia" class="mode" title="Réglages de l'IA"><span class="point"></span><span>Mode guidé</span></button>
+          <div class="outils-gauche">
+            <button type="button" id="btn-plus" class="btn-plus" title="Actions" aria-label="Actions" aria-expanded="false" aria-controls="menu-actions">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 2v12M2 8h12"/></svg>
+            </button>
+            <button type="button" id="etat-ia" class="mode" title="Réglages de l'IA"><span class="point"></span><span>Mode guidé</span></button>
+          </div>
           <button type="submit" class="envoyer" aria-label="Envoyer">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5"/></svg>
           </button>
         </div>
       </div>
+      <div id="menu-actions" class="menu" hidden role="listbox" aria-label="Actions et commandes"></div>
     </form>
   </aside>
 </body>

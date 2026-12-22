@@ -242,6 +242,60 @@ function afficherCartes(problemes) {
   }, "plus"));
 }
 
+// ---------- Menu + et commandes / ----------
+function messageRetard() {
+  const p = resultat?.problemes.find((x) => x.type === "RETARD");
+  if (!p) return void dire("Aucun retard en cours. Relance l'analyse avec le bouton ↻ pour en être sûr.");
+  const c = carte({ ton: "question", titre: `Message pour ${p.liv.Client ?? "le client"} (${p.id})` },
+                  el("div", { className: "actions" }));
+  ajouter(c);
+  preparerMessage(c, p.liv);
+}
+
+const ACTIONS = [
+  { label: "Relancer l'analyse", desc: "Relit le planning", run: () => lancerAnalyse() },
+  { label: "Améliorer le tableau", desc: "Couleurs des statuts, colonnes ajustées", run: () => repondre("améliore le tableau") },
+  { label: "Préparer un message client", desc: "Pour le retard le plus urgent", run: messageRetard },
+  { label: "Réglages de l'IA", desc: "Clé Gemini, modèle", run: () => ouvrirReglages() },
+];
+const COMMANDES = ["resume", "retards", "transporteur", "style", "analyse"].map((c) => ({
+  label: `/${c}`,
+  desc: {
+    resume: "Résumé du jour", retards: "Liste les retards en cours",
+    transporteur: "Le moins ponctuel", style: "Améliorer le tableau", analyse: "Relit le planning",
+  }[c],
+  run: {
+    resume: () => repondre("Résumé du jour"),
+    retards: () => repondre("Liste les retards en cours"),
+    transporteur: () => repondre("Quel transporteur est le moins ponctuel ?"),
+    style: () => repondre("améliore le tableau"),
+    analyse: () => lancerAnalyse(),
+  }[c],
+}));
+
+let fermeMenu = () => {};
+function montrerMenu(items) {
+  fermeMenu();
+  const menu = $("#menu-actions");
+  menu.replaceChildren(...items.map((it) => el("button", {
+    type: "button", className: "menu-item",
+    onclick: () => { fermeMenu(); $("#question").value = ""; it.run(); },
+  }, el("span", { textContent: it.label }), it.desc ? el("small", { textContent: it.desc }) : null)));
+  menu.hidden = false;
+  $("#btn-plus").setAttribute("aria-expanded", "true");
+  const clic = (e) => {
+    if (menu.contains(e.target) || e.target.closest("#btn-plus")) return;
+    fermeMenu();
+  };
+  document.addEventListener("click", clic);
+  fermeMenu = () => {
+    menu.hidden = true;
+    $("#btn-plus").setAttribute("aria-expanded", "false");
+    document.removeEventListener("click", clic);
+    fermeMenu = () => {};
+  };
+}
+
 // ---------- Questions ----------
 function reponseGuidee(q) {
   const k = resultat?.kpi;
@@ -254,6 +308,11 @@ function reponseGuidee(q) {
     const r = `retard${max > 1 ? "s" : ""}`;
     return pires.length === 1 ? `${pires[0]} a le plus de retards en ce moment (${max}).`
       : `${pires.slice(0, -1).join(", ")} et ${pires.at(-1)} ont chacun ${max} ${r} en ce moment.`;
+  }
+  if (s.includes("retard")) {
+    const rs = resultat.problemes.filter((p) => p.type === "RETARD");
+    if (!rs.length) return "Aucun retard en ce moment.";
+    return rs.map((p) => `${p.id} : ${duree(p.info.minutes)} de retard (${p.liv.Client ?? "?"})`).join(" · ");
   }
   if (s.includes("résumé") || s.includes("resume") || s.includes("bilan")) {
     return `${k.total} livraisons : ${k.livrees} livrées, ${k.retards} en retard, ${k.litiges} litige${k.litiges > 1 ? "s" : ""}. ` +
@@ -329,10 +388,25 @@ function demarrer(dansExcel) {
   majBoutonTheme();
   $("#reglages").onsubmit = (e) => { e.preventDefault(); reglages.enregistrer($("#cle").value, $("#modele").value); majEtatIA(); ouvrirReglages(); };
   $("#btn-oublier").onclick = () => { reglages.enregistrer("", ""); majEtatIA(); ouvrirReglages(); };
+  $("#btn-plus").onclick = () => ($("#menu-actions").hidden ? montrerMenu(ACTIONS) : fermeMenu());
+  $("#question").addEventListener("input", () => {
+    const v = $("#question").value;
+    if (!v.startsWith("/")) return void fermeMenu();
+    const liste = COMMANDES.filter((c) => c.label.startsWith(v.toLowerCase()));
+    liste.length ? montrerMenu(liste) : fermeMenu();
+  });
+  $("#question").addEventListener("keydown", (e) => {
+    if (e.key === "Escape") return void fermeMenu();
+    if (e.key === "Enter" && !$("#menu-actions").hidden) {
+      e.preventDefault();
+      $("#menu-actions").querySelector("button")?.click();
+    }
+  });
   $("#composer").onsubmit = (e) => {
     e.preventDefault();
     const q = $("#question").value.trim();
     if (!q) return;
+    if (q.startsWith("/")) { const b = $("#menu-actions").querySelector("button"); if (b) return void b.click(); }
     $("#question").value = "";
     repondre(q);
   };
