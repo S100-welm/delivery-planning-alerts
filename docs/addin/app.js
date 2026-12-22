@@ -370,15 +370,57 @@ function carteActionIA(actions) {
       }
       if (!faits.length) return;
       terminer(c, `${faits.length} modification${faits.length > 1 ? "s" : ""} appliquée${faits.length > 1 ? "s" : ""}.`);
-      const annuler = btn("Annuler", async () => {
-        annuler.disabled = true;
-        for (const { adresse, avant } of faits) await classeur.ecrireAdresse(adresse, avant ?? "").catch(() => {});
-        dire("Retour en arrière : les anciennes valeurs sont restaurées.");
-      }, "discret");
-      c.append(annuler);
+      avecAnnulation(c, faits);
     }, "pri"),
     btn("Refuser", () => terminer(c, "D'accord, rien n'est modifié."), "discret")));
   return c;
+}
+
+// Bouton « Annuler » : restaure les anciennes valeurs des écritures faites.
+function avecAnnulation(c, faits) {
+  const annuler = btn("Annuler", async () => {
+    annuler.disabled = true;
+    for (const { adresse, avant } of faits) await classeur.ecrireAdresse(adresse, avant ?? "").catch(() => {});
+    dire("Retour en arrière : les anciennes valeurs sont restaurées.");
+  }, "discret");
+  c.append(annuler);
+}
+
+// ---------- Filet de sécurité « écrire dans la sélection » ----------
+// Si l'utilisateur demande une écriture et qu'une sélection est jointe, on
+// affiche la carte d'écriture même sans réponse ACTION de l'IA (ou sans clé).
+const INTENT_ECRIRE = /écri|ecri|mettre|mets?\b|modifi|change|note\b|marque|inscri|saisi|rempli/i;
+
+function valeurDemandee(q) {
+  const m = q.match(/[«"']([^«»"']+)[»"']/) ?? q.match(/\b(\d+[\d.,/:h-]*)\b/);
+  return m?.[1]?.trim() ?? "";
+}
+
+function carteEcritureSiBesoin(q) {
+  if (!selectionLibre || !INTENT_ECRIRE.test(q)) return false;
+  const sel = selectionLibre;
+  const premiere = String(sel.adresse).split(":")[0]; // multi-cellules : on n'écrit que la première
+  const n = sel.valeurs.length * (sel.valeurs[0]?.length ?? 1);
+  const champ = el("input", { type: "text", className: "champ", value: valeurDemandee(q),
+                              placeholder: "Valeur à écrire", ariaLabel: `Valeur pour ${premiere}` });
+  const c = carte({ ton: "question",
+    titre: `Écrire dans ${premiere}`,
+    texte: n > 1 ? `Ta sélection fait ${n} cellules : seule ${premiere} sera modifiée.` : null }, champ);
+  c.append(el("div", { className: "actions" },
+    btn("Écrire", async () => {
+      if (!champ.value) return void champ.focus();
+      try {
+        const avant = await classeur.ecrireAdresse(premiere, champ.value);
+        terminer(c, `« ${champ.value} » écrit en ${premiere}.`);
+        avecAnnulation(c, [{ adresse: premiere, avant }]);
+      } catch (e) {
+        dire(`Je n'ai pas pu écrire en ${premiere} (${e.message}).`, "erreur");
+      }
+    }, "pri"),
+    btn("Non merci", () => terminer(c, "D'accord, rien n'est modifié."), "discret")));
+  ajouter(c);
+  champ.focus();
+  return true;
 }
 
 // ---------- Questions ----------
@@ -428,6 +470,7 @@ async function repondre(question) {
   const guidee = reponseGuidee(question);
   if (resultat?.kpi && repondreStyle(question.toLowerCase())) return;
   if (!reglages.cle) {
+    if (carteEcritureSiBesoin(question)) return;
     if (guidee) return void dire(guidee);
     const p = dire("Pour répondre aux questions libres, active l'IA dans les réglages. Sans IA, essaie les suggestions ci-dessous.");
     return void p.append(" ", el("button", { type: "button", className: "lien", textContent: "Ouvrir les réglages", onclick: ouvrirReglages }));
@@ -442,6 +485,7 @@ async function repondre(question) {
     const { texte: propre, actions } = extraireActions(texte);
     attente.replaceWith(el("p", { className: "msg", textContent: propre.replace(/\*\*/g, "") }));
     if (actions.length) ajouter(carteActionIA(actions));
+    else carteEcritureSiBesoin(question);
   } catch (e) {
     attente.remove();
     dire(`IA indisponible : ${e.message}.${guidee ? ` ${guidee}` : ""}`, guidee ? "" : "erreur");

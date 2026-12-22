@@ -48,6 +48,7 @@ export class ClasseurDemo {
     this.el = conteneur;
     this.lignes = donnees(maintenant);
     this.marques = new Map();
+    this.extras = new Map(); // cellules écrites en dessous du tableau
     this.selection = null;
     this.rendre();
   }
@@ -81,9 +82,14 @@ export class ClasseurDemo {
   async ecrireAdresse(adresse, valeur) {
     const j = adresse.charCodeAt(0) - 65;
     const ligne = parseInt(adresse.slice(1), 10) - 2;
-    const avant = this.lignes[ligne]?.[j];
-    if (avant === undefined) throw new Error(`cellule ${adresse} hors du tableau`);
-    this.lignes[ligne][j] = valeur;
+    let avant;
+    if (ligne < this.lignes.length) {
+      avant = this.lignes[ligne][j];
+      this.lignes[ligne][j] = valeur;
+    } else {
+      avant = this.extras.get(adresse) ?? "";
+      this.extras.set(adresse, valeur);
+    }
     this.selection = adresse;
     this.rendre();
     return avant;
@@ -129,7 +135,7 @@ export class ClasseurDemo {
       ENTETES.forEach((col, j) => {
         const td = tr.insertCell();
         const cle = lettre(j) + ligne;
-        td.textContent = afficher(valeurs[j], col);
+        td.textContent = i < this.lignes.length ? afficher(valeurs[j], col) : (this.extras.get(cle) ?? "");
         td.dataset.cellule = cle;
         if (this.marques.has(cle)) td.dataset.marque = this.marques.get(cle);
         if (this.miseEnForme && col === "Priorité" && String(valeurs[j]).trim() === "Critique") td.classList.add("critique");

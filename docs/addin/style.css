@@ -166,3 +166,5 @@ body[data-theme="clair"] #btn-theme .soleil, body:not([data-theme="clair"]) #btn
 .chip button:hover { color: var(--txt-fort); }
 .feuille td { cursor: cell; }
 .msg.dim { color: var(--muted); font-size: 12px; }
+.carte .champ { width: 100%; padding: 6px 8px; margin: 2px 0 8px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--bg-3); color: var(--txt-fort); }
+.carte .champ:focus { outline: none; border-color: var(--accent); }
