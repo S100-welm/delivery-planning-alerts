@@ -50,6 +50,7 @@ Une copie `*_avant_verif.xlsx` est faite avant chaque enregistrement.
 | `main.py` | orchestration | non |
 | `generer_modele.py` | création du classeur démo + mise en forme | données fictives |
 | `verifier_excel.py` | contrôle et nettoyage d'un planning | listes Statut/Priorité |
+| `interface.py` | fenêtre : KPI, graphiques, boutons | non — appelle les modules ci-dessus |
 
 ## Sécurité
 

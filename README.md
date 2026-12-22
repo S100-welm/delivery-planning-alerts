@@ -10,6 +10,8 @@ piloté par un simple fichier Excel.
 > **BTS GTLA** : il relie le métier de l'exploitation transport au développement
 > d'outils numériques.
 
+![Fenêtre d'exploitation : KPI, planning coloré, retards par transporteur](docs/captures/interface.png)
+
 ## Le problème métier
 
 En exploitation transport, un retard détecté trop tard coûte cher : pénalités
@@ -27,6 +29,10 @@ surveillance :
 
 ## Fonctionnalités
 
+- **Fenêtre d'exploitation** (`interface.py`, Tkinter) : cartes KPI (OTD en
+  vert/rouge selon l'objectif), planning coloré par statut réel, graphiques des
+  retards par transporteur et des statuts, boutons Scanner / Vérifier / Ouvrir
+  dans Excel. Lancement par double-clic sur `Lancer_Planning.bat`.
 - Lecture du planning Excel (`pandas`), écriture chirurgicale (`openpyxl`)
   qui préserve listes déroulantes et mises en forme conditionnelles.
 - Détection automatique H-2 / RETARD / LITIGE (paramétrable dans Excel).
@@ -47,6 +53,8 @@ surveillance :
 ## Architecture
 
 ```
+interface.py (fenêtre) ─┬─► verifier_excel.py (contrôle qualité du fichier)
+                        └─► main.py (scan)
 planning_livraisons.xlsx ──► main.py ──► regles_metier.py (H-2/RETARD/LITIGE, KPI)
                                  ├──► notifications.py (bureau + ntfy.sh)
                                  └──► excel_io.py (Historique_Logs, statuts, Dashboard)
@@ -63,6 +71,11 @@ pip install -r requirements.txt
 ```
 
 ## Utilisation
+
+**Le plus simple : double-cliquer sur `Lancer_Planning.bat`.** La fenêtre
+s'ouvre sur le classeur de démo ; tout se fait ensuite avec les boutons.
+
+En ligne de commande :
 
 ```bash
 # 1. Générer le classeur de démo (15 livraisons fictives : retards + litige inclus)
@@ -116,8 +129,9 @@ mise en forme conditionnelle, lecture/écriture automatisée (`pandas`/`openpyxl
 nettoyage et contrôle qualité des données saisies (dates texte, doublons,
 valeurs hors liste).
 
-**Développement** : Python modulaire (6 modules à responsabilité unique),
-gestion d'erreurs, `logging`, tests unitaires exécutables sans pytest,
+**Développement** : Python modulaire (7 modules à responsabilité unique),
+interface graphique (Tkinter : tableau, graphiques dessinés, thread pour ne
+pas figer la fenêtre), gestion d'erreurs, `logging`, tests unitaires exécutables sans pytest,
 appel d'API REST (`requests`), notifications multi-OS, automatisation par
 planificateur de tâches.
 

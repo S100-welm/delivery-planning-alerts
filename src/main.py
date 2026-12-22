@@ -28,8 +28,6 @@ if not EXCEL.is_absolute():
     EXCEL = BASE / EXCEL
 
 (BASE / "logs").mkdir(exist_ok=True)
-# Copie de l'anti-spam hors d'Excel : un classeur ouvert ne peut pas la bloquer.
-ENVOYEES = BASE / "logs" / f"{EXCEL.stem}_alertes_envoyees.txt"
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s",
@@ -38,14 +36,16 @@ logging.basicConfig(
 )
 
 
-def main() -> int:
+def main(excel: Path = EXCEL) -> int:
     maintenant = datetime.now()
-    logging.info("Scan du planning : %s", EXCEL)
+    # Copie de l'anti-spam hors d'Excel : un classeur ouvert ne peut pas la bloquer.
+    envoyees = BASE / "logs" / f"{excel.stem}_alertes_envoyees.txt"
+    logging.info("Scan du planning : %s", excel)
 
     try:
-        params = lire_parametres(EXCEL)
-        livraisons = lire_livraisons(EXCEL)
-        deja_envoyees = clefs_alertes_envoyees(EXCEL)
+        params = lire_parametres(excel)
+        livraisons = lire_livraisons(excel)
+        deja_envoyees = clefs_alertes_envoyees(excel)
     except FileNotFoundError:
         logging.error("Classeur introuvable. Lance d'abord : python src/generer_modele.py")
         return 1
@@ -55,8 +55,8 @@ def main() -> int:
     except (ValueError, KeyError) as e:
         logging.error("Structure du classeur invalide (%s). Lance : python src/verifier_excel.py", e)
         return 1
-    if ENVOYEES.exists():
-        deja_envoyees |= set(ENVOYEES.read_text(encoding="utf-8").splitlines())
+    if envoyees.exists():
+        deja_envoyees |= set(envoyees.read_text(encoding="utf-8").splitlines())
 
     horizon = int(params.get("HORIZON_ALERTE_H", 2))
     jour = maintenant.date().isoformat()
@@ -76,14 +76,14 @@ def main() -> int:
                 if ok:
                     nb_alertes += 1
             if any(resultats.values()):
-                with ENVOYEES.open("a", encoding="utf-8") as f:
+                with envoyees.open("a", encoding="utf-8") as f:
                     f.write(cle + "\n")
             deja_envoyees.add(cle)
             if type_alerte == ALERTE_RETARD:
                 statuts_maj[liv["ID_Expédition"]] = "Retard"
 
     try:
-        ecrire(EXCEL, logs=logs, statuts=statuts_maj,
+        ecrire(excel, logs=logs, statuts=statuts_maj,
                kpi=calculer_kpi(livraisons, maintenant))
     except PermissionError:
         logging.error("Excel ouvert : %d notification(s) envoyée(s) mais Historique_Logs et "
