@@ -11,8 +11,8 @@ const LIBELLES = { "ID_Expédition": "numéro d'expédition", "Date_Heure_Prévu
                    Email_Contact: "email", "Priorité": "priorité", Statut: "statut",
                    Client: "client", Transporteur: "transporteur" };
 const ICONES = {
-  ok: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#4CC38A" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3.2L13 5"/></svg>',
-  attente: '<svg width="12" height="12" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="#B79AF5" stroke-width="2" stroke-dasharray="26 12"/></svg>',
+  ok: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3.2L13 5"/></svg>',
+  attente: '<svg width="12" height="12" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="26 12"/></svg>',
   chevron: '<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 2l3 3-3 3"/></svg>',
 };
 
@@ -300,6 +300,13 @@ function demarrer(dansExcel) {
   $("#btn-analyser").onclick = lancerAnalyse;
   $("#btn-reglages").onclick = ouvrirReglages;
   $("#etat-ia").onclick = ouvrirReglages;
+  const majBoutonTheme = () => ($("#btn-theme").ariaLabel = document.body.dataset.theme === "clair" ? "Passer en mode sombre" : "Passer en mode clair");
+  $("#btn-theme").onclick = () => {
+    document.body.dataset.theme = document.body.dataset.theme === "clair" ? "sombre" : "clair";
+    localStorage.setItem("assistant.theme", document.body.dataset.theme);
+    majBoutonTheme();
+  };
+  majBoutonTheme();
   $("#reglages").onsubmit = (e) => { e.preventDefault(); reglages.enregistrer($("#cle").value, $("#modele").value); majEtatIA(); ouvrirReglages(); };
   $("#btn-oublier").onclick = () => { reglages.enregistrer("", ""); majEtatIA(); ouvrirReglages(); };
   $("#composer").onsubmit = (e) => {
