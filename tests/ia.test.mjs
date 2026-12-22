@@ -1,7 +1,7 @@
 // Test de la reprise sur surcharge Gemini (fetch simulé) : node --test tests/
 import test from "node:test";
 import assert from "node:assert/strict";
-import { demander, demanderEnFile } from "../docs/addin/ia.js";
+import { demander, demanderEnFile, extraireActions } from "../docs/addin/ia.js";
 
 const reponse = (status, texte) => ({
   status, ok: status === 200,
@@ -53,4 +53,15 @@ test("file : une requête à la fois, une erreur ne bloque pas la suivante", asy
   await assert.rejects(demanderEnFile(() => demander("1", "c", "k", "gemini-3.8-flash")), /clé refusée/);
   assert.equal(await demanderEnFile(() => demander("2", "c", "k", "gemini-3.8-flash")), "OK");
   assert.equal(maxEnVol, 1);
+});
+
+test("extraireActions : bloc valide, invalide ou absent", () => {
+  const ok = extraireActions('Voici. <<<ACTIONS\n[{"type":"ecrire","adresse":"E30","valeur":"fait","explication":"x"}]\n>>>');
+  assert.equal(ok.texte, "Voici.");
+  assert.equal(ok.actions.length, 1);
+  assert.equal(ok.actions[0].adresse, "E30");
+  assert.equal(extraireActions("juste du texte").actions.length, 0);
+  assert.equal(extraireActions("<<<ACTIONS\npas du json\n>>>").actions.length, 0);
+  const horsSujet = extraireActions('<<<ACTIONS\n[{"type":"supprimer","adresse":"A1"}]\n>>>');
+  assert.equal(horsSujet.actions.length, 0); // seule l'action ecrire est acceptée
 });

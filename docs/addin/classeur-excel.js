@@ -67,6 +67,20 @@ export class ClasseurExcel {
     await this._cellule(ligne, col, (c) => c.select());
   }
 
+  // Écrit dans une cellule par son adresse (« E30 »). Renvoie l'ancienne valeur (pour Annuler).
+  async ecrireAdresse(adresse, valeur) {
+    return Excel.run(async (ctx) => {
+      const c = ctx.workbook.worksheets.getItem(FEUILLE).getRange(adresse);
+      c.load("values");
+      await ctx.sync();
+      const avant = c.values[0]?.[0];
+      c.values = [[valeur]];
+      c.select();
+      await ctx.sync();
+      return avant;
+    });
+  }
+
   // Lecture ponctuelle de la sélection courante (bouton « Joindre la sélection »).
   async lireSelection() {
     return Excel.run(async (ctx) => {

@@ -2,9 +2,16 @@
 // La clé reste dans son navigateur (localStorage) et n'est jamais dans le code.
 import { formatDate } from "./regles.js";
 
-const SYSTEME = "Tu es l'assistant d'un exploitant transport (planning de livraisons). " +
-  "Réponds en français simple, en 4 phrases maximum, sans jargon. " +
-  "Appuie-toi uniquement sur les données fournies ; si l'information manque, dis-le.";
+const SYSTEME = "Tu es l'assistant d'un exploitant transport (planning de livraisons Excel). " +
+  "Réponds en français simple et court, sans jargon, à la question posée : ne récite pas les chiffres du planning sauf si on te les demande. " +
+  "Quand l'utilisateur parle de « la case », « cette cellule », « la case sélectionnée » ou d'un numéro de cellule, il désigne la sélection jointe quand elle existe. " +
+  "Si l'utilisateur te demande de modifier le classeur, propose l'action au lieu de dire que tu ne peux pas : termine ta réponse par un bloc\n" +
+  "<<<ACTIONS\n" +
+  '[{"type":"ecrire","adresse":"E30","valeur":"...","explication":"phrase simple"}]\n' +
+  ">>>\n" +
+  "Action possible : ecrire (mettre une valeur dans une cellule). " +
+  "Tu peux cibler soit \"adresse\" (lettre+numéro, ex. E30), soit \"ligne\" (numéro Excel) + \"colonne\" (nom de la colonne). " +
+  "N'invente jamais de cellule : utilise la sélection jointe ou une ligne présente dans les données. Si la demande est ambiguë, pose une question au lieu de proposer.";
 const MAX_LIGNES = 200;
 // Modèles stables précis (pas l'alias « latest », qui suit la version la plus récente et la plus demandée).
 // shortcut: noms valables en décembre 2026, à mettre à jour selon ai.google.dev/gemini-api/docs/deprecations
@@ -31,6 +38,20 @@ export function contexte(resultat) {
     "Livraisons (ligne ; ID ; client ; transporteur ; prévue ; statut ; priorité ; notes) :",
     ...lignes,
   ].join("\n");
+}
+
+// Sépare le texte de la réponse du bloc d'actions proposées par l'IA.
+export function extraireActions(texte) {
+  const propre = texte.replace(/<<<ACTIONS[\s\S]*?>>>/g, "").trim();
+  const m = texte.match(/<<<ACTIONS\s*([\s\S]*?)>>>/);
+  if (!m) return { texte: propre, actions: [] };
+  try {
+    const actions = JSON.parse(m[1]).filter((a) =>
+      a?.type === "ecrire" && a.valeur !== undefined && (a.adresse || (a.ligne && a.colonne)));
+    return { texte: propre, actions };
+  } catch {
+    return { texte: propre, actions: [] };
+  }
 }
 
 const SURCHARGE = new Set([429, 500, 503]);

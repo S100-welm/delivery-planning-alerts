@@ -78,6 +78,17 @@ export class ClasseurDemo {
     this.el.querySelector(`[data-cellule="${this.selection}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
   }
 
+  async ecrireAdresse(adresse, valeur) {
+    const j = adresse.charCodeAt(0) - 65;
+    const ligne = parseInt(adresse.slice(1), 10) - 2;
+    const avant = this.lignes[ligne]?.[j];
+    if (avant === undefined) throw new Error(`cellule ${adresse} hors du tableau`);
+    this.lignes[ligne][j] = valeur;
+    this.selection = adresse;
+    this.rendre();
+    return avant;
+  }
+
   async lireSelection() {
     if (!this.selection) return null;
     const j = this.selection.charCodeAt(0) - 65;

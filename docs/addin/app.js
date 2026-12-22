@@ -3,7 +3,7 @@
 import { analyser, formatDate, messageClient, prochainId } from "./regles.js";
 import { ClasseurDemo } from "./classeur-demo.js";
 import { ClasseurExcel } from "./classeur-excel.js";
-import { contexte, demander, demanderEnFile, reglages } from "./ia.js";
+import { contexte, demander, demanderEnFile, extraireActions, reglages } from "./ia.js";
 
 const PAUSE_MS = 450;          // laisse le temps de voir la cellule changer
 const CARTES_VISIBLES = 3;     // les autres points restent repliés (non intrusif)
@@ -346,6 +346,41 @@ async function envoyerSelection(event) {
   }
 }
 
+// ---------- Actions proposées par l'IA ----------
+// Applique une action ; renvoie {adresse, avant} pour permettre le retour en arrière.
+async function appliquerAction(a) {
+  const adresse = a.adresse ?? classeur.adresse(a.ligne, a.colonne);
+  const avant = await classeur.ecrireAdresse(adresse, a.valeur);
+  return { adresse, avant };
+}
+
+// Carte de confirmation, comme sur Devin : rien n'est écrit sans un clic,
+// et « Annuler » restaure les anciennes valeurs.
+function carteActionIA(actions) {
+  const c = carte({ ton: "question", titre: `Modification${actions.length > 1 ? "s" : ""} proposée${actions.length > 1 ? "s" : ""}` },
+    ...actions.map((a) => el("p", { className: "dim", textContent:
+      `• ${a.explication ?? `écrire « ${a.valeur} » en ${a.adresse ?? `ligne ${a.ligne} (${a.colonne})`}`}` })));
+  c.append(el("div", { className: "actions" },
+    btn("Appliquer", async () => {
+      const faits = [];
+      try {
+        for (const a of actions) faits.push(await appliquerAction(a));
+      } catch (e) {
+        dire(`Je n'ai pas tout appliqué (${e.message}) — ${faits.length} modification(s) déjà faite(s).`, "erreur");
+      }
+      if (!faits.length) return;
+      terminer(c, `${faits.length} modification${faits.length > 1 ? "s" : ""} appliquée${faits.length > 1 ? "s" : ""}.`);
+      const annuler = btn("Annuler", async () => {
+        annuler.disabled = true;
+        for (const { adresse, avant } of faits) await classeur.ecrireAdresse(adresse, avant ?? "").catch(() => {});
+        dire("Retour en arrière : les anciennes valeurs sont restaurées.");
+      }, "discret");
+      c.append(annuler);
+    }, "pri"),
+    btn("Refuser", () => terminer(c, "D'accord, rien n'est modifié."), "discret")));
+  return c;
+}
+
 // ---------- Questions ----------
 function reponseGuidee(q) {
   const k = resultat?.kpi;
@@ -404,7 +439,9 @@ async function repondre(question) {
       attente.textContent = "Réflexion…";
       return demander(question, contexte(resultat) + ctxSelection(), reglages.cle, reglages.modele);
     });
-    attente.replaceWith(el("p", { className: "msg", textContent: texte.replace(/\*\*/g, "") }));
+    const { texte: propre, actions } = extraireActions(texte);
+    attente.replaceWith(el("p", { className: "msg", textContent: propre.replace(/\*\*/g, "") }));
+    if (actions.length) ajouter(carteActionIA(actions));
   } catch (e) {
     attente.remove();
     dire(`IA indisponible : ${e.message}.${guidee ? ` ${guidee}` : ""}`, guidee ? "" : "erreur");
