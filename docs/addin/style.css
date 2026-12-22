@@ -151,3 +151,4 @@ body[data-theme="clair"] #btn-theme .soleil, body:not([data-theme="clair"]) #btn
 @media (prefers-reduced-motion: reduce) {
   *, *::before { animation: none !important; transition: none !important; }
 }
+.feuille td.critique { font-weight: 700; color: #c00000; }

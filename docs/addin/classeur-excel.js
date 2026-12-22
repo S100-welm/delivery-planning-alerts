@@ -65,4 +65,37 @@ export class ClasseurExcel {
   async selectionner(ligne, col) {
     await this._cellule(ligne, col, (c) => c.select());
   }
+
+  // Mise en forme conditionnelle sur Statut + Priorité, comme generer_modele.py,
+  // puis ajuste la largeur des colonnes. Relançable : les règles sont remplacées.
+  async mettreEnForme(nbLignes) {
+    return Excel.run(async (ctx) => {
+      const ws = ctx.workbook.worksheets.getItem(FEUILLE);
+      const debut = this.origine.ligne + 1, fin = this.origine.ligne + nbLignes;
+      const col = (nom) => { const i = this.entetes.indexOf(nom); return i < 0 ? null : lettre(this.origine.col + i); };
+      const regle = (plage, texte, fond, encre, gras = false) => {
+        const cf = plage.conditionalFormats.add(Excel.ConditionalFormatType.containsText);
+        cf.textComparison.rule = { operator: Excel.ConditionalTextOperator.contains, text: texte };
+        if (fond) cf.textComparison.format.fill.color = fond;
+        cf.textComparison.format.font.color = encre;
+        if (gras) cf.textComparison.format.font.bold = true;
+      };
+      const s = col("Statut");
+      if (s) {
+        const plage = ws.getRange(`${s}${debut}:${s}${fin}`);
+        plage.conditionalFormats.clearAll();
+        regle(plage, "Retard", "#FFC7CE", "#9C0006");
+        regle(plage, "Litige", "#FFEB9C", "#9C6500");
+        regle(plage, "Livré", "#C6EFCE", "#006100");
+      }
+      const p = col("Priorité");
+      if (p) {
+        const plage = ws.getRange(`${p}${debut}:${p}${fin}`);
+        plage.conditionalFormats.clearAll();
+        regle(plage, "Critique", null, "#FF0000", true);
+      }
+      ws.getUsedRange().format.autofitColumns();
+      await ctx.sync();
+    });
+  }
 }

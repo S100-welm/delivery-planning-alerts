@@ -78,6 +78,13 @@ export class ClasseurDemo {
     this.el.querySelector(`[data-cellule="${this.selection}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
   }
 
+  // Les lignes sont déjà colorées par statut ; la mise en forme ajoute
+  // le « Critique » en gras rouge, comme dans le vrai Excel.
+  async mettreEnForme() {
+    this.miseEnForme = true;
+    this.rendre();
+  }
+
   rendre() {
     const table = document.createElement("table");
     const cols = document.createElement("colgroup");
@@ -107,6 +114,7 @@ export class ClasseurDemo {
         td.textContent = afficher(valeurs[j], col);
         td.dataset.cellule = cle;
         if (this.marques.has(cle)) td.dataset.marque = this.marques.get(cle);
+        if (this.miseEnForme && col === "Priorité" && String(valeurs[j]).trim() === "Critique") td.classList.add("critique");
         if (this.selection === cle) td.classList.add("selection");
       });
     }

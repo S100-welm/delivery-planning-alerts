@@ -262,9 +262,26 @@ function reponseGuidee(q) {
   return null;
 }
 
+// Question sur le style du tableau : on propose une vraie action au lieu d'un texte.
+function repondreStyle(s) {
+  if (!/(style|tableau|couleur|colorer|embelli|mise en forme|lisibil)/.test(s)) return false;
+  const c = carte({ ton: "question", titre: "Améliorer le tableau",
+    texte: "Je peux colorer la colonne Statut (retards en rouge, litiges en orange, livrés en vert), mettre « Critique » en gras rouge et ajuster la largeur des colonnes. Ça te va ?" });
+  c.append(el("div", { className: "actions" },
+    btn("Appliquer", async () => {
+      terminer(c, "Mise en forme appliquée : couleurs des statuts, « Critique » en gras rouge, colonnes ajustées.");
+      try { await classeur.mettreEnForme(resultat.livraisons.length); }
+      catch (e) { dire(`Excel n'a pas pu appliquer la mise en forme (${e.message}).`, "erreur"); }
+    }, "pri"),
+    btn("Non merci", () => terminer(c, "D'accord, je ne touche à rien."), "discret")));
+  ajouter(c);
+  return true;
+}
+
 async function repondre(question) {
   dire(question, "moi");
   const guidee = reponseGuidee(question);
+  if (resultat?.kpi && repondreStyle(question.toLowerCase())) return;
   if (!reglages.cle) {
     if (guidee) return void dire(guidee);
     const p = dire("Pour répondre aux questions libres, active l'IA dans les réglages. Sans IA, essaie les suggestions ci-dessous.");
