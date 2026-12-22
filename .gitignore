@@ -1,13 +1,15 @@
 # Secrets — jamais sur GitHub
 .env
 
-# data/planning_livraisons.xlsx est volontairement versionné :
-# données fictives de démo, utiles aux recruteurs pour voir le résultat.
+# Tes vrais plannings (noms de clients, emails...) restent sur ton PC.
+# Seul le classeur de démo (données fictives) est versionné, pour les recruteurs.
+data/*.xlsx
+!data/planning_livraisons.xlsx
 
 # Python
 __pycache__/
 *.pyc
 .venv/
 
-# Logs d'exécution
-logs/*.log
+# Logs d'exécution et historique anti-spam
+logs/

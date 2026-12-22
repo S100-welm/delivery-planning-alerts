@@ -34,7 +34,12 @@ surveillance :
 - Notifications **bureau** Windows/macOS (`plyer`) et **mobile** via
   l'API REST `ntfy.sh` (priorités et tags selon la gravité).
 - **Anti-spam / idempotence** : chaque alerte est journalisée dans
-  `Historique_Logs` ; une même alerte ne repart jamais deux fois le même jour.
+  `Historique_Logs` (et dans un fichier de secours si Excel est ouvert) ;
+  une même alerte ne repart jamais deux fois le même jour.
+- **Vérificateur de planning** (`verifier_excel.py`) : corrige seul les erreurs
+  de saisie sûres (espaces, `livre` → `Livré`, dates tapées en texte), surligne
+  en rouge avec commentaire celles qui demandent une décision (ID en double,
+  champ vide, email invalide), ajoute les onglets et listes déroulantes manquants.
 - Journalisation `logging` (console + `logs/app.log`), gestion des erreurs :
   fichier Excel ouvert, cellules vides, coupure réseau.
 - Secrets dans `.env`, jamais dans le code.
@@ -70,9 +75,22 @@ cp .env.example .env   # puis renseigner NTFY_TOPIC
 # 3. Lancer un scan
 python src/main.py
 
-# 4. Automatiser : Planificateur de tâches Windows, cron ou launchd,
-#    toutes les 15 min → la surveillance tourne en continu.
+# 4. Automatiser (Windows) : un scan toutes les 15 min
+schtasks /Create /TN "PlanningLivraisons" /TR "python C:\chemin\vers\src\main.py" /SC MINUTE /MO 15
+#    (macOS/Linux : cron ou launchd)
 ```
+
+### Utiliser son propre planning
+
+```bash
+# Copier son fichier dans data/ (jamais versionné : données réelles), puis :
+python src/verifier_excel.py data/mon_planning.xlsx
+```
+
+Le vérificateur affiche un rapport (« corrigé automatiquement » / « à vérifier
+par toi »), surligne les cellules à reprendre et crée une sauvegarde
+`*_avant_verif.xlsx`. Indiquer ensuite le fichier dans `.env` :
+`EXCEL_PATH=data/mon_planning.xlsx`.
 
 Le premier scan déclenche immédiatement 8 alertes (3× H-2, 4× RETARD, 1× LITIGE)
 et remplit le Dashboard : total, livrées, retards, litiges, OTD, retards par
@@ -95,9 +113,10 @@ retards par transporteur, gestion des litiges.
 
 **Data / bureautique** : Excel multi-onglets structuré, validation de données,
 mise en forme conditionnelle, lecture/écriture automatisée (`pandas`/`openpyxl`),
-robustesse face aux cellules vides ou mal formatées.
+nettoyage et contrôle qualité des données saisies (dates texte, doublons,
+valeurs hors liste).
 
-**Développement** : Python modulaire (5 modules à responsabilité unique),
+**Développement** : Python modulaire (6 modules à responsabilité unique),
 gestion d'erreurs, `logging`, tests unitaires exécutables sans pytest,
 appel d'API REST (`requests`), notifications multi-OS, automatisation par
 planificateur de tâches.
@@ -121,6 +140,9 @@ l'architecture et généré le code. Mon rôle a été de **piloter et vérifier
   métier générée était correcte (8 alertes attendues → 8 alertes envoyées).
 - J'ai corrigé les règles métier quand le résultat ne correspondait pas à la
   réalité d'un planning d'exploitation.
+- Les tests ont révélé de vrais bugs, corrigés ensuite : alertes répétées
+  toutes les 15 min quand Excel restait ouvert, et notifications mobile qui
+  plantaient à cause d'un caractère spécial (« — ») dans le titre.
 
 Compétence clé démontrée : savoir **traduire un besoin opérationnel en
 spécification**, et **tester/corriger** ce que l'IA produit — exactement ce
@@ -128,8 +150,11 @@ qu'attend un exploitant transport qui se digitalise.
 
 ## Limites connues & évolutions possibles
 
-- Le classeur sert de base de données : un fichier Excel ouvert pendant un
-  scan bloque la journalisation (les alertes partent quand même).
+- Le classeur sert de base de données : s'il est ouvert pendant un scan, les
+  alertes partent (sans doublon) mais `Historique_Logs` et le Dashboard ne sont
+  mis à jour qu'au scan suivant, Excel fermé.
+- `openpyxl` ne conserve pas graphiques et images : le vérificateur fait une
+  sauvegarde avant d'enregistrer.
 - Déduplication à la journée : un retard non résolu ré-alerte le lendemain.
 - Évolutions : variante Google Sheets + GitHub Actions (100 % cloud),
   ajout Telegram/Discord (un `POST` de plus dans `notifications.py`),

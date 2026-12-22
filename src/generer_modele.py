@@ -115,9 +115,20 @@ def creer_planning(wb: Workbook, maintenant: datetime):
     ws.append(COLONNES)
     for ligne in livraisons_demo(maintenant):
         ws.append(list(ligne))
-    for row in ws.iter_rows(min_row=2, min_col=6, max_col=6):
-        row[0].number_format = "DD/MM/YYYY HH:MM"
-    _styliser_entete(ws, len(COLONNES))
+    mettre_en_forme_planning(ws)
+
+
+def mettre_en_forme_planning(ws):
+    """En-tête, format date, listes déroulantes et couleurs par statut.
+
+    Les colonnes sont repérées par leur nom : l'ordre peut varier d'un fichier à l'autre.
+    """
+    col = {c.value: get_column_letter(c.column) for c in ws[1] if c.value}
+    s, p = col["Statut"], col["Priorité"]
+    fin = max(ws.max_row, 1000)  # couvre aussi les lignes que tu ajouteras ensuite
+    for c in ws[col["Date_Heure_Prévue"]][1:]:
+        c.number_format = "DD/MM/YYYY HH:MM"
+    _styliser_entete(ws, ws.max_column)
     _largeurs_auto(ws)
 
     # Listes déroulantes (validation de données)
@@ -125,23 +136,23 @@ def creer_planning(wb: Workbook, maintenant: datetime):
     dv_prio = DataValidation(type="list", formula1=f'"{PRIORITES}"', allow_blank=True)
     ws.add_data_validation(dv_statut)
     ws.add_data_validation(dv_prio)
-    dv_statut.add(f"G2:G{ws.max_row}")
-    dv_prio.add(f"H2:H{ws.max_row}")
+    dv_statut.add(f"{s}2:{s}{fin}")
+    dv_prio.add(f"{p}2:{p}{fin}")
 
-    # Mise en forme conditionnelle sur le statut (colonne G)
-    plage = f"G2:G{ws.max_row}"
+    # Mise en forme conditionnelle sur le statut
+    plage = f"{s}2:{s}{fin}"
     ws.conditional_formatting.add(plage, CellIsRule("equal", ['"Retard"'],
         fill=PatternFill("solid", fgColor="FFC7CE"), font=Font(color="9C0006")))
     ws.conditional_formatting.add(plage, CellIsRule("equal", ['"Litige"'],
         fill=PatternFill("solid", fgColor="FFEB9C"), font=Font(color="9C6500")))
     ws.conditional_formatting.add(plage, CellIsRule("equal", ['"Livré"'],
         fill=PatternFill("solid", fgColor="C6EFCE"), font=Font(color="006100")))
-    # Priorité Critique en rouge gras (colonne H)
-    ws.conditional_formatting.add(f"H2:H{ws.max_row}",
+    # Priorité Critique en rouge gras
+    ws.conditional_formatting.add(f"{p}2:{p}{fin}",
         CellIsRule("equal", ['"Critique"'], font=Font(bold=True, color="FF0000")))
     # Ligne entière grisée si livrée
-    ws.conditional_formatting.add(f"A2:J{ws.max_row}",
-        FormulaRule(formula=['$G2="Livré"'], font=Font(color="808080")))
+    ws.conditional_formatting.add(f"A2:{get_column_letter(ws.max_column)}{fin}",
+        FormulaRule(formula=[f'${s}2="Livré"'], font=Font(color="808080")))
 
 
 def creer_parametres(wb: Workbook):

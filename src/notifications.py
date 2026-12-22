@@ -11,9 +11,9 @@ import requests
 
 # Priorité et émoji ntfy selon la gravité métier.
 NTFY_CONFIG = {
-    "H-2": {"priority": "3", "tags": "truck"},
-    "RETARD": {"priority": "5", "tags": "rotating_light,truck"},
-    "LITIGE": {"priority": "4", "tags": "warning,truck"},
+    "H-2": {"priority": 3, "tags": ["truck"]},
+    "RETARD": {"priority": 5, "tags": ["rotating_light", "truck"]},
+    "LITIGE": {"priority": 4, "tags": ["warning", "truck"]},
 }
 
 
@@ -36,12 +36,12 @@ def _envoyer_desktop(titre: str, message: str) -> bool:
 
 
 def _envoyer_ntfy(titre: str, message: str, type_alerte: str) -> bool:
-    cfg = NTFY_CONFIG.get(type_alerte, {"priority": "3", "tags": "truck"})
+    cfg = NTFY_CONFIG.get(type_alerte, {"priority": 3, "tags": ["truck"]})
     try:
+        # Envoi en JSON : les en-têtes HTTP refusent accents et « — », le JSON accepte tout.
         r = requests.post(
-            f"https://ntfy.sh/{os.environ['NTFY_TOPIC']}",
-            data=message.encode("utf-8"),
-            headers={"Title": titre, **cfg},
+            "https://ntfy.sh/",
+            json={"topic": os.environ["NTFY_TOPIC"], "title": titre, "message": message, **cfg},
             timeout=10,
         )
         r.raise_for_status()

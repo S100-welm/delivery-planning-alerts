@@ -23,6 +23,23 @@ clé n'existe pas déjà avec `Statut_Envoi = OK` : une alerte part au maximum
 une fois par jour, par livraison et par type. En cas d'échec réseau, la clé
 n'est pas marquée OK et l'alerte retentera au scan suivant.
 
+Les clés sont aussi ajoutées dans `logs/<classeur>_alertes_envoyees.txt` dès
+l'envoi : si Excel est ouvert (écriture bloquée), le scan suivant ne renvoie
+pas les mêmes alertes.
+
+## Vérificateur (`verifier_excel.py`)
+
+Contrôle qualité avant exploitation, colonnes repérées par leur nom :
+
+| Problème | Action |
+|---|---|
+| espaces en trop, `livre`, `EN COURS` | corrigé (`Livré`, `En cours`) |
+| date tapée en texte (`22/12/2026 14h00`) | convertie en vraie date Excel |
+| champ obligatoire vide, ID en double, email invalide, valeur hors liste | cellule rouge + commentaire |
+| onglets, listes déroulantes, couleurs absents | ajoutés |
+
+Une copie `*_avant_verif.xlsx` est faite avant chaque enregistrement.
+
 ## Séparation des responsabilités
 
 | Fichier | Rôle | Touche au métier transport ? |
@@ -31,10 +48,12 @@ n'est pas marquée OK et l'alerte retentera au scan suivant.
 | `excel_io.py` | lecture/écriture du classeur | non |
 | `notifications.py` | canaux d'envoi | non |
 | `main.py` | orchestration | non |
-| `generer_modele.py` | création du classeur démo | données fictives |
+| `generer_modele.py` | création du classeur démo + mise en forme | données fictives |
+| `verifier_excel.py` | contrôle et nettoyage d'un planning | listes Statut/Priorité |
 
 ## Sécurité
 
 - Aucun identifiant dans le code : `NTFY_TOPIC` vit dans `.env` (ignoré par Git).
 - `.env.example` documente les variables sans contenir de vraie valeur.
-- Le classeur Excel n'est pas versionné (données, pas code).
+- Seul le classeur de démo (fictif) est versionné ; tout autre `data/*.xlsx`
+  (vrais clients, emails) est exclu par `.gitignore`.

@@ -28,6 +28,8 @@ if not EXCEL.is_absolute():
     EXCEL = BASE / EXCEL
 
 (BASE / "logs").mkdir(exist_ok=True)
+# Copie de l'anti-spam hors d'Excel : un classeur ouvert ne peut pas la bloquer.
+ENVOYEES = BASE / "logs" / f"{EXCEL.stem}_alertes_envoyees.txt"
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s",
@@ -50,6 +52,11 @@ def main() -> int:
     except PermissionError:
         logging.error("Classeur verrouillé : ferme Excel puis relance.")
         return 1
+    except (ValueError, KeyError) as e:
+        logging.error("Structure du classeur invalide (%s). Lance : python src/verifier_excel.py", e)
+        return 1
+    if ENVOYEES.exists():
+        deja_envoyees |= set(ENVOYEES.read_text(encoding="utf-8").splitlines())
 
     horizon = int(params.get("HORIZON_ALERTE_H", 2))
     jour = maintenant.date().isoformat()
@@ -62,11 +69,15 @@ def main() -> int:
             if cle in deja_envoyees:
                 continue  # anti-spam : une alerte max par livraison/type/jour
             titre, corps = formater_message(type_alerte, liv)
-            for canal, ok in envoyer(titre, corps, type_alerte).items():
+            resultats = envoyer(titre, corps, type_alerte)
+            for canal, ok in resultats.items():
                 logs.append([maintenant, cle, liv["ID_Expédition"], type_alerte,
                              canal, f"{titre} | {corps}", "OK" if ok else "ERREUR"])
                 if ok:
                     nb_alertes += 1
+            if any(resultats.values()):
+                with ENVOYEES.open("a", encoding="utf-8") as f:
+                    f.write(cle + "\n")
             deja_envoyees.add(cle)
             if type_alerte == ALERTE_RETARD:
                 statuts_maj[liv["ID_Expédition"]] = "Retard"
@@ -75,8 +86,8 @@ def main() -> int:
         ecrire(EXCEL, logs=logs, statuts=statuts_maj,
                kpi=calculer_kpi(livraisons, maintenant))
     except PermissionError:
-        logging.error("Excel ouvert : alertes envoyées mais non journalisées "
-                      "(elles repartiront au prochain scan).")
+        logging.error("Excel ouvert : %d notification(s) envoyée(s) mais Historique_Logs et "
+                      "Dashboard non mis à jour. Pas de doublon au prochain scan.", nb_alertes)
         return 1
 
     logging.info("Terminé : %d notification(s) envoyée(s), %d statut(s) passé(s) en Retard.",
