@@ -29,7 +29,29 @@ export function contexte(resultat) {
   ].join("\n");
 }
 
+const SECOURS = "gemini-flash-lite-latest"; // modèle plus léger, souvent libre quand le principal sature
+const SURCHARGE = new Set([429, 500, 503]);
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Serveurs Google saturés : on réessaie une fois, puis on passe au modèle de secours.
 export async function demander(question, ctx, cle, modele) {
+  const modeles = modele === SECOURS ? [modele] : [modele, SECOURS];
+  let erreur;
+  for (const m of modeles) {
+    for (let essai = 0; essai < 2; essai++) {
+      try {
+        return await appeler(m, question, ctx, cle);
+      } catch (e) {
+        erreur = e;
+        if (!e.surcharge) throw e;
+        await pause(1500);
+      }
+    }
+  }
+  throw erreur;
+}
+
+async function appeler(modele, question, ctx, cle) {
   let rep;
   try {
     rep = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modele)}:generateContent`, {
@@ -44,6 +66,9 @@ export async function demander(question, ctx, cle, modele) {
     throw new Error("connexion impossible, vérifie internet");
   }
   const data = await rep.json().catch(() => null);
+  if (SURCHARGE.has(rep.status)) {
+    throw Object.assign(new Error("les serveurs de Google sont saturés, réessaie dans une minute"), { surcharge: true });
+  }
   if (!rep.ok) throw new Error(rep.status === 400 || rep.status === 403 ? "clé refusée par Google" : data?.error?.message ?? `erreur ${rep.status}`);
   const texte = data?.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("").trim();
   if (!texte) throw new Error("réponse vide");

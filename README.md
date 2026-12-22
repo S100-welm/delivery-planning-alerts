@@ -28,7 +28,7 @@ d'important n'est modifié sans un clic.
   aussi aux questions libres. La clé reste dans le navigateur.
 
 Code : HTML/CSS/JavaScript sans framework (`docs/addin/`), Office.js, règles métier
-testées avec `node --test tests/regles.test.mjs`.
+testées avec `node --test tests/regles.test.mjs tests/ia.test.mjs`.
 
 ![Fenêtre d'exploitation : KPI, planning coloré, retards par transporteur](docs/captures/interface.png)
 
