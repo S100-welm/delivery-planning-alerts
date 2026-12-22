@@ -67,17 +67,77 @@ export class ClasseurExcel {
     await this._cellule(ligne, col, (c) => c.select());
   }
 
-  // Écrit dans une cellule par son adresse (« E30 »). Renvoie l'ancienne valeur (pour Annuler).
+  // Photo complète d'une cellule avant modification : formule ET format,
+  // sinon « Annuler » remplacerait une formule par son résultat ou perdrait une couleur.
+  async _snapshot(c, ctx) {
+    c.load("formulas,numberFormat,address");
+    c.format.fill.load("color");
+    c.format.font.load("color,bold");
+    await ctx.sync();
+    return { adresse: c.address.split("!").pop(), formule: c.formulas[0]?.[0],
+             nombre: c.numberFormat[0]?.[0], fond: c.format.fill.color,
+             encre: c.format.font.color, gras: c.format.font.bold };
+  }
+
+  async lireAdresse(adresse) {
+    return Excel.run(async (ctx) =>
+      this._snapshot(ctx.workbook.worksheets.getItem(FEUILLE).getRange(adresse), ctx));
+  }
+
+  // Écrit dans une cellule (valeur ou formule « =… »). Renvoie le snapshot d'avant (pour Annuler).
   async ecrireAdresse(adresse, valeur) {
     return Excel.run(async (ctx) => {
       const c = ctx.workbook.worksheets.getItem(FEUILLE).getRange(adresse);
-      c.load("values");
-      await ctx.sync();
-      const avant = c.values[0]?.[0];
-      c.values = [[valeur]];
+      const avant = await this._snapshot(c, ctx);
+      c.formulas = [[valeur]];
       c.select();
       await ctx.sync();
       return avant;
+    });
+  }
+
+  // Restaure exactement ce que _snapshot a capturé.
+  async restaurerAdresse(adresse, snap) {
+    return Excel.run(async (ctx) => {
+      const c = ctx.workbook.worksheets.getItem(FEUILLE).getRange(adresse);
+      if ("formule" in snap) c.formulas = [[snap.formule ?? ""]];
+      if (snap.nombre) c.numberFormat = [[snap.nombre]];
+      if ("fond" in snap) {
+        if (snap.fond && snap.fond !== "#FFFFFF") c.format.fill.color = snap.fond;
+        else c.format.fill.clear();
+      }
+      if (snap.encre !== undefined) c.format.font.color = snap.encre;
+      if (snap.gras !== undefined) c.format.font.bold = snap.gras;
+      await ctx.sync();
+    });
+  }
+
+  // Colore une plage ; renvoie un snapshot par cellule pour « Tout annuler ».
+  async colorerPlage(plage, { fond, encre, gras }) {
+    return Excel.run(async (ctx) => {
+      const pl = ctx.workbook.worksheets.getItem(FEUILLE).getRange(plage);
+      pl.load("rowCount,columnCount");
+      await ctx.sync();
+      const cellules = [];
+      for (let i = 0; i < pl.rowCount; i++) {
+        for (let j = 0; j < pl.columnCount; j++) {
+          const c = pl.getCell(i, j);
+          c.load("formulas,numberFormat,address");
+          c.format.fill.load("color");
+          c.format.font.load("color,bold");
+          cellules.push(c);
+        }
+      }
+      await ctx.sync();
+      if (fond) pl.format.fill.color = fond;
+      if (encre) pl.format.font.color = encre;
+      if (gras !== undefined) pl.format.font.bold = gras;
+      await ctx.sync();
+      return cellules.map((c) => ({
+        adresse: c.address.split("!").pop(),
+        snap: { formule: c.formulas[0]?.[0], nombre: c.numberFormat[0]?.[0],
+                fond: c.format.fill.color, encre: c.format.font.color, gras: c.format.font.bold },
+      }));
     });
   }
 

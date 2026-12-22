@@ -3,7 +3,7 @@
 import { analyser, formatDate, messageClient, prochainId } from "./regles.js";
 import { ClasseurDemo } from "./classeur-demo.js";
 import { ClasseurExcel } from "./classeur-excel.js";
-import { contexte, demander, demanderEnFile, extraireActions, reglages } from "./ia.js";
+import { contexte, demander, demanderEnFile, validerActions, reglages } from "./ia.js";
 
 const PAUSE_MS = 450;          // laisse le temps de voir la cellule changer
 const CARTES_VISIBLES = 3;     // les autres points restent repliés (non intrusif)
@@ -347,41 +347,62 @@ async function envoyerSelection(event) {
 }
 
 // ---------- Actions proposées par l'IA ----------
-// Applique une action ; renvoie {adresse, avant} pour permettre le retour en arrière.
+// Une action couleur renvoie plusieurs snapshots (un par cellule) : on aplatit.
 async function appliquerAction(a) {
+  if (a.type === "couleur") return classeur.colorerPlage(a.plage, a);
   const adresse = a.adresse ?? classeur.adresse(a.ligne, a.colonne);
-  const avant = await classeur.ecrireAdresse(adresse, a.valeur);
-  return { adresse, avant };
+  const avant = await classeur.ecrireAdresse(adresse, a.type === "formule" ? a.formule : a.valeur);
+  return { adresse, snap: avant };
+}
+
+// Relit ce qu'on vient d'écrire : écriture enregistrée ≠ écriture vérifiée.
+async function verifierAction(a) {
+  if (a.type === "couleur") return true;
+  const adresse = a.adresse ?? classeur.adresse(a.ligne, a.colonne);
+  const lu = await classeur.lireAdresse(adresse);
+  return String(lu.formule) === String(a.type === "formule" ? a.formule : a.valeur);
+}
+
+function descriptionAction(a) {
+  if (a.explication) return a.explication;
+  const ou = a.adresse ?? `ligne ${a.ligne} (${a.colonne})`;
+  if (a.type === "formule") return `écrire la formule ${a.formule} en ${ou}`; // formule affichée en entier
+  if (a.type === "couleur") return `colorer ${a.plage}${a.fond ? ` en ${a.fond}` : ""}${a.gras ? ", en gras" : ""}`;
+  return `écrire « ${a.valeur} » en ${ou}`;
 }
 
 // Carte de confirmation, comme sur Devin : rien n'est écrit sans un clic,
-// et « Annuler » restaure les anciennes valeurs.
+// et « Annuler » restaure formule + format d'origine.
 function carteActionIA(actions) {
   const c = carte({ ton: "question", titre: `Modification${actions.length > 1 ? "s" : ""} proposée${actions.length > 1 ? "s" : ""}` },
-    ...actions.map((a) => el("p", { className: "dim", textContent:
-      `• ${a.explication ?? `écrire « ${a.valeur} » en ${a.adresse ?? `ligne ${a.ligne} (${a.colonne})`}`}` })));
+    ...actions.map((a) => el("p", { className: "dim", textContent: `• ${descriptionAction(a)}` })));
   c.append(el("div", { className: "actions" },
     btn("Appliquer", async () => {
       const faits = [];
+      let nonVerifiees = 0;
       try {
-        for (const a of actions) faits.push(await appliquerAction(a));
+        for (const a of actions) {
+          faits.push(...[].concat(await appliquerAction(a)));
+          if (!(await verifierAction(a))) nonVerifiees++;
+        }
       } catch (e) {
         dire(`Je n'ai pas tout appliqué (${e.message}) — ${faits.length} modification(s) déjà faite(s).`, "erreur");
       }
       if (!faits.length) return;
-      terminer(c, `${faits.length} modification${faits.length > 1 ? "s" : ""} appliquée${faits.length > 1 ? "s" : ""}.`);
+      terminer(c, `${faits.length} modification${faits.length > 1 ? "s" : ""} appliquée${faits.length > 1 ? "s" : ""}` +
+                  (nonVerifiees ? ` — ${nonVerifiees} non vérifiée(s), vérifie dans le tableau.` : " et vérifiée(s)."));
       avecAnnulation(c, faits);
     }, "pri"),
     btn("Refuser", () => terminer(c, "D'accord, rien n'est modifié."), "discret")));
   return c;
 }
 
-// Bouton « Annuler » : restaure les anciennes valeurs des écritures faites.
+// Bouton « Annuler » : restaure les snapshots (formule + format), pas juste la valeur.
 function avecAnnulation(c, faits) {
   const annuler = btn("Annuler", async () => {
     annuler.disabled = true;
-    for (const { adresse, avant } of faits) await classeur.ecrireAdresse(adresse, avant ?? "").catch(() => {});
-    dire("Retour en arrière : les anciennes valeurs sont restaurées.");
+    for (const f of faits) await classeur.restaurerAdresse(f.adresse, f.snap).catch(() => {});
+    dire("Retour en arrière : formules, valeurs et couleurs restaurées.");
   }, "discret");
   c.append(annuler);
 }
@@ -412,7 +433,7 @@ function carteEcritureSiBesoin(q) {
       try {
         const avant = await classeur.ecrireAdresse(premiere, champ.value);
         terminer(c, `« ${champ.value} » écrit en ${premiere}.`);
-        avecAnnulation(c, [{ adresse: premiere, avant }]);
+        avecAnnulation(c, [{ adresse: premiere, snap: avant }]);
       } catch (e) {
         dire(`Je n'ai pas pu écrire en ${premiere} (${e.message}).`, "erreur");
       }
@@ -478,13 +499,15 @@ async function repondre(question) {
   if (!resultat?.kpi) return void dire("Lance d'abord l'analyse avec le bouton en haut.");
   const attente = ajouter(el("p", { className: "reflexion", textContent: "En attente…" }));
   try {
-    const texte = await demanderEnFile(() => {
+    const { reponse: propre, actions } = await demanderEnFile(() => {
       attente.textContent = "Réflexion…";
       return demander(question, contexte(resultat) + ctxSelection(), reglages.cle, reglages.modele);
     });
-    const { texte: propre, actions } = extraireActions(texte);
     attente.replaceWith(el("p", { className: "msg", textContent: propre.replace(/\*\*/g, "") }));
-    if (actions.length) ajouter(carteActionIA(actions));
+    // Le schéma garantit la forme, pas le fond : chaque action est validée ici.
+    const { valides, refusees } = validerActions(actions);
+    if (refusees.length) dire(`${refusees.length} action(s) proposée(s) par l'IA refusée(s) : non autorisée(s) ou invalide(s).`);
+    if (valides.length) ajouter(carteActionIA(valides));
     else carteEcritureSiBesoin(question);
   } catch (e) {
     attente.remove();

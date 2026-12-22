@@ -49,6 +49,7 @@ export class ClasseurDemo {
     this.lignes = donnees(maintenant);
     this.marques = new Map();
     this.extras = new Map(); // cellules écrites en dessous du tableau
+    this.styles = new Map(); // couleurs posées par l'assistant : cle → {fond, encre, gras}
     this.selection = null;
     this.rendre();
   }
@@ -79,20 +80,51 @@ export class ClasseurDemo {
     this.el.querySelector(`[data-cellule="${this.selection}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
   }
 
-  async ecrireAdresse(adresse, valeur) {
+  async lireAdresse(adresse) {
     const j = adresse.charCodeAt(0) - 65;
     const ligne = parseInt(adresse.slice(1), 10) - 2;
-    let avant;
-    if (ligne < this.lignes.length) {
-      avant = this.lignes[ligne][j];
-      this.lignes[ligne][j] = valeur;
-    } else {
-      avant = this.extras.get(adresse) ?? "";
-      this.extras.set(adresse, valeur);
-    }
+    const s = this.styles.get(adresse) ?? {};
+    return { adresse, formule: ligne < this.lignes.length ? this.lignes[ligne][j] : this.extras.get(adresse),
+             fond: s.fond, encre: s.encre, gras: s.gras };
+  }
+
+  async ecrireAdresse(adresse, valeur) {
+    const avant = await this.lireAdresse(adresse);
+    const j = adresse.charCodeAt(0) - 65;
+    const ligne = parseInt(adresse.slice(1), 10) - 2;
+    if (ligne < this.lignes.length) this.lignes[ligne][j] = valeur;
+    else this.extras.set(adresse, valeur);
     this.selection = adresse;
     this.rendre();
     return avant;
+  }
+
+  async restaurerAdresse(adresse, snap) {
+    const j = adresse.charCodeAt(0) - 65;
+    const ligne = parseInt(adresse.slice(1), 10) - 2;
+    if ("formule" in snap) {
+      if (ligne < this.lignes.length) this.lignes[ligne][j] = snap.formule ?? "";
+      else this.extras.set(adresse, snap.formule ?? "");
+    }
+    this.styles.set(adresse, { fond: snap.fond, encre: snap.encre, gras: snap.gras });
+    this.rendre();
+  }
+
+  // Colore une plage (« F2:F16 ») ; renvoie un snapshot par cellule pour « Tout annuler ».
+  async colorerPlage(plage, { fond, encre, gras }) {
+    const cell = (s) => ({ c: s.charCodeAt(0) - 65, l: parseInt(s.slice(1), 10) });
+    const [a, b = a] = plage.split(":");
+    const p = cell(a), q = cell(b);
+    const faits = [];
+    for (let l = p.l; l <= q.l; l++) {
+      for (let c = p.c; c <= q.c; c++) {
+        const adresse = String.fromCharCode(65 + c) + l;
+        faits.push({ adresse, snap: await this.lireAdresse(adresse) });
+      }
+    }
+    for (const { adresse } of faits) this.styles.set(adresse, { fond, encre, gras });
+    this.rendre();
+    return faits;
   }
 
   async lireSelection() {
@@ -137,6 +169,10 @@ export class ClasseurDemo {
         const cle = lettre(j) + ligne;
         td.textContent = i < this.lignes.length ? afficher(valeurs[j], col) : (this.extras.get(cle) ?? "");
         td.dataset.cellule = cle;
+        const st = this.styles.get(cle);
+        if (st?.fond) td.style.background = st.fond;
+        if (st?.encre) td.style.color = st.encre;
+        if (st?.gras) td.style.fontWeight = "700";
         if (this.marques.has(cle)) td.dataset.marque = this.marques.get(cle);
         if (this.miseEnForme && col === "Priorité" && String(valeurs[j]).trim() === "Critique") td.classList.add("critique");
         if (this.selection === cle) td.classList.add("selection");
