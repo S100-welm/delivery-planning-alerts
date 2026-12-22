@@ -67,6 +67,16 @@ export class ClasseurExcel {
     await this._cellule(ligne, col, (c) => c.select());
   }
 
+  // Lecture ponctuelle de la sélection courante (bouton « Joindre la sélection »).
+  async lireSelection() {
+    return Excel.run(async (ctx) => {
+      const r = ctx.workbook.getSelectedRange();
+      r.load("address,values");
+      await ctx.sync();
+      return { adresse: r.address.split("!").pop(), valeurs: r.values };
+    });
+  }
+
   // Appelle `callback({adresse, valeurs})` quand l'utilisateur change de sélection.
   // Les sélections faites par l'assistant lui-même sont ignorées.
   suivreSelection(callback) {

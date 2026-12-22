@@ -252,7 +252,18 @@ function messageRetard() {
   preparerMessage(c, p.liv);
 }
 
+async function joindreSelection() {
+  try {
+    const sel = await classeur.lireSelection();
+    if (sel) { majJointure(sel); $("#question").focus(); }
+    else dire("Sélectionne d'abord des cellules dans le planning, puis réessaie.");
+  } catch (e) {
+    dire(`Je n'ai pas pu lire la sélection (${e.message}).`, "erreur");
+  }
+}
+
 const ACTIONS = [
+  { label: "Joindre la sélection", desc: "Envoie les cellules choisies à l'IA", run: joindreSelection },
   { label: "Relancer l'analyse", desc: "Relit le planning", run: () => lancerAnalyse() },
   { label: "Améliorer le tableau", desc: "Couleurs des statuts, colonnes ajustées", run: () => repondre("améliore le tableau") },
   { label: "Préparer un message client", desc: "Pour le retard le plus urgent", run: messageRetard },
@@ -325,10 +336,12 @@ async function envoyerSelection(event) {
       await ctx.sync();
       envoi = { adresse: r.address.split("!").pop(), valeurs: r.values };
     });
-    if (window.recevoirEnvoi) window.recevoirEnvoi(envoi);
-    else localStorage.setItem("assistant.envoi", JSON.stringify(envoi));
+    // D'abord en localStorage : survit si le volet est fermé ou la page en cache.
+    if (envoi) localStorage.setItem("assistant.envoi", JSON.stringify(envoi));
+    window.recevoirEnvoi?.(envoi);
     await Office.addin.showAsTaskpane();
-  } finally {
+  } catch { /* le clic droit n'offre pas de retour visuel : échec silencieux */ }
+  finally {
     event.completed();
   }
 }
@@ -376,6 +389,7 @@ function repondreStyle(s) {
 
 async function repondre(question) {
   dire(question, "moi");
+  if (selectionLibre) dire(`↳ avec la sélection ${selectionLibre.adresse}`, "dim");
   const guidee = reponseGuidee(question);
   if (resultat?.kpi && repondreStyle(question.toLowerCase())) return;
   if (!reglages.cle) {
@@ -415,6 +429,7 @@ function demarrer(dansExcel) {
   classeur = dansExcel ? new ClasseurExcel() : new ClasseurDemo($("#feuille"));
   $("#jointure-x").onclick = () => majJointure(null);
   window.recevoirEnvoi = (envoi) => {
+    localStorage.removeItem("assistant.envoi"); // consommé : ne pas le rejouer au prochain démarrage
     majJointure(envoi);
     dire(`Sélection ${envoi.adresse} reçue — que veux-tu que j'en fasse ?`);
     $("#question").focus();

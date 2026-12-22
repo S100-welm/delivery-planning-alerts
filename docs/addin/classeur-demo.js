@@ -78,6 +78,13 @@ export class ClasseurDemo {
     this.el.querySelector(`[data-cellule="${this.selection}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
   }
 
+  async lireSelection() {
+    if (!this.selection) return null;
+    const j = this.selection.charCodeAt(0) - 65;
+    const ligne = parseInt(this.selection.slice(1), 10) - 2;
+    return { adresse: this.selection, valeurs: [[this.lignes[ligne]?.[j] ?? ""]] };
+  }
+
   // Les lignes sont déjà colorées par statut ; la mise en forme ajoute
   // le « Critique » en gras rouge, comme dans le vrai Excel.
   async mettreEnForme() {
