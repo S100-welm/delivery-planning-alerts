@@ -13,3 +13,7 @@ __pycache__/
 
 # Logs d'exécution et historique anti-spam
 logs/
+
+# Suivi de travail de l'agent
+.superpowers/
+.playwright-mcp/
