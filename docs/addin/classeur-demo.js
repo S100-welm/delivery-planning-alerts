@@ -116,6 +116,11 @@ export class ClasseurDemo {
         if (this.marques.has(cle)) td.dataset.marque = this.marques.get(cle);
         if (this.miseEnForme && col === "Priorité" && String(valeurs[j]).trim() === "Critique") td.classList.add("critique");
         if (this.selection === cle) td.classList.add("selection");
+        td.onclick = () => {
+          this.selection = cle;
+          this.rendre();
+          this.onSelection?.({ adresse: cle, valeurs: [[valeurs[j] ?? ""]] });
+        };
       });
     }
     this.el.replaceChildren(table);

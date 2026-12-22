@@ -22,8 +22,16 @@
   </DefaultSettings>
   <Permissions>ReadWriteDocument</Permissions>
   <VersionOverrides xmlns="http://schemas.microsoft.com/office/taskpaneappversionoverrides" xsi:type="VersionOverridesV1_0">
+    <Requirements>
+      <bt:Sets DefaultMinVersion="1.1">
+        <bt:Set Name="SharedRuntime" MinVersion="1.1"/>
+      </bt:Sets>
+    </Requirements>
     <Hosts>
       <Host xsi:type="Workbook">
+        <Runtimes>
+          <Runtime resid="Volet.Url" lifetime="long"/>
+        </Runtimes>
         <DesktopFormFactor>
           <GetStarted>
             <Title resid="Debut.Titre"/>
@@ -59,6 +67,25 @@
               </Group>
             </OfficeTab>
           </ExtensionPoint>
+          <ExtensionPoint xsi:type="ContextMenu">
+            <OfficeMenu id="ContextMenuCell">
+              <Control xsi:type="Button" id="AssistantPlanning.Envoi">
+                <Label resid="Ctx.Libelle"/>
+                <Supertip>
+                  <Title resid="Ctx.Libelle"/>
+                  <Description resid="Ctx.Aide"/>
+                </Supertip>
+                <Icon>
+                  <bt:Image size="16" resid="Icone.16"/>
+                  <bt:Image size="32" resid="Icone.32"/>
+                  <bt:Image size="80" resid="Icone.80"/>
+                </Icon>
+                <Action xsi:type="ExecuteFunction">
+                  <FunctionName>envoyerSelection</FunctionName>
+                </Action>
+              </Control>
+            </OfficeMenu>
+          </ExtensionPoint>
         </DesktopFormFactor>
       </Host>
     </Hosts>
@@ -76,10 +103,12 @@
         <bt:String id="Debut.Titre" DefaultValue="Assistant Planning est prêt"/>
         <bt:String id="Groupe.Libelle" DefaultValue="Planning"/>
         <bt:String id="Bouton.Libelle" DefaultValue="Assistant Planning"/>
+        <bt:String id="Ctx.Libelle" DefaultValue="Envoyer à l'assistant"/>
       </bt:ShortStrings>
       <bt:LongStrings>
         <bt:String id="Debut.Description" DefaultValue="Clique sur Assistant Planning dans l'onglet Accueil pour analyser ton planning de livraisons."/>
         <bt:String id="Bouton.Aide" DefaultValue="Ouvre l'assistant qui vérifie le planning et propose les actions à mener."/>
+        <bt:String id="Ctx.Aide" DefaultValue="Envoie les cellules sélectionnées à l'assistant pour lui demander une action dessus."/>
       </bt:LongStrings>
     </Resources>
   </VersionOverrides>

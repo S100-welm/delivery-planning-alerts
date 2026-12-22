@@ -63,7 +63,25 @@ export class ClasseurExcel {
   }
 
   async selectionner(ligne, col) {
+    this._interne = Date.now(); // la sélection vient de l'assistant, pas de l'utilisateur
     await this._cellule(ligne, col, (c) => c.select());
+  }
+
+  // Appelle `callback({adresse, valeurs})` quand l'utilisateur change de sélection.
+  // Les sélections faites par l'assistant lui-même sont ignorées.
+  suivreSelection(callback) {
+    Excel.run(async (ctx) => {
+      ctx.workbook.worksheets.getItem(FEUILLE).onSelectionChanged.add(async () => {
+        if (Date.now() - (this._interne ?? 0) < 1500) return;
+        await Excel.run(async (ctx2) => {
+          const r = ctx2.workbook.getSelectedRange();
+          r.load("address,values");
+          await ctx2.sync();
+          callback({ adresse: r.address.split("!").pop(), valeurs: r.values });
+        });
+      });
+      await ctx.sync();
+    }).catch(() => {});
   }
 
   // Mise en forme conditionnelle sur Statut + Priorité, comme generer_modele.py,

@@ -1,5 +1,5 @@
 // Volet « Assistant Planning » : analyse en direct, cartes de décision, questions.
-/* global Office */
+/* global Office, Excel */
 import { analyser, formatDate, messageClient, prochainId } from "./regles.js";
 import { ClasseurDemo } from "./classeur-demo.js";
 import { ClasseurExcel } from "./classeur-excel.js";
@@ -19,7 +19,7 @@ const ICONES = {
 const $ = (s) => document.querySelector(s);
 const fil = $("#fil");
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
-let classeur, resultat = null, enCours = false;
+let classeur, resultat = null, enCours = false, selectionLibre = null;
 
 // Crée un élément ; les textes passent par textContent (jamais d'HTML venant du classeur).
 function el(tag, props = {}, ...enfants) {
@@ -296,6 +296,43 @@ function montrerMenu(items) {
   };
 }
 
+// ---------- Sélection jointe (comme « Add context » de Devin) ----------
+function majJointure(sel) {
+  selectionLibre = sel;
+  const j = $("#jointure");
+  if (!sel) { j.hidden = true; return; }
+  const n = sel.valeurs.length * (sel.valeurs[0]?.length ?? 0) || 1;
+  $("#jointure-txt").textContent = `${sel.adresse} · ${n} cellule${n > 1 ? "s" : ""}`;
+  j.hidden = false;
+}
+
+// Contexte additionnel pour l'IA : les cellules jointes, plafonné à 60 lignes.
+function ctxSelection() {
+  if (!selectionLibre) return "";
+  const lignes = selectionLibre.valeurs.slice(0, 60).map((r) => r.map((v) => v ?? "").join(" ; ")).join("\n");
+  return `\nSélection jointe (${selectionLibre.adresse}) :\n${lignes}`;
+}
+
+// Clic droit dans Excel → « Envoyer à l'assistant » (ExecuteFunction du manifeste).
+// Même runtime partagé que le volet : s'il est ouvert on appelle directement,
+// sinon on dépose en localStorage pour le prochain démarrage.
+async function envoyerSelection(event) {
+  try {
+    let envoi = null;
+    await Excel.run(async (ctx) => {
+      const r = ctx.workbook.getSelectedRange();
+      r.load("address,values");
+      await ctx.sync();
+      envoi = { adresse: r.address.split("!").pop(), valeurs: r.values };
+    });
+    if (window.recevoirEnvoi) window.recevoirEnvoi(envoi);
+    else localStorage.setItem("assistant.envoi", JSON.stringify(envoi));
+    await Office.addin.showAsTaskpane();
+  } finally {
+    event.completed();
+  }
+}
+
 // ---------- Questions ----------
 function reponseGuidee(q) {
   const k = resultat?.kpi;
@@ -351,7 +388,7 @@ async function repondre(question) {
   try {
     const texte = await demanderEnFile(() => {
       attente.textContent = "Réflexion…";
-      return demander(question, contexte(resultat), reglages.cle, reglages.modele);
+      return demander(question, contexte(resultat) + ctxSelection(), reglages.cle, reglages.modele);
     });
     attente.replaceWith(el("p", { className: "msg", textContent: texte.replace(/\*\*/g, "") }));
   } catch (e) {
@@ -376,6 +413,19 @@ function ouvrirReglages() {
 function demarrer(dansExcel) {
   document.body.classList.toggle("demo", !dansExcel);
   classeur = dansExcel ? new ClasseurExcel() : new ClasseurDemo($("#feuille"));
+  $("#jointure-x").onclick = () => majJointure(null);
+  window.recevoirEnvoi = (envoi) => {
+    majJointure(envoi);
+    dire(`Sélection ${envoi.adresse} reçue — que veux-tu que j'en fasse ?`);
+    $("#question").focus();
+  };
+  if (dansExcel) {
+    classeur.suivreSelection(majJointure);
+    const enAttente = localStorage.getItem("assistant.envoi"); // clic droit pendant que le volet était fermé
+    if (enAttente) { localStorage.removeItem("assistant.envoi"); window.recevoirEnvoi(JSON.parse(enAttente)); }
+  } else {
+    classeur.onSelection = majJointure;
+  }
   $("#btn-analyser").onclick = lancerAnalyse;
   $("#btn-reglages").onclick = ouvrirReglages;
   $("#etat-ia").onclick = ouvrirReglages;
@@ -417,4 +467,8 @@ function demarrer(dansExcel) {
 
 // Hors d'Excel (ou si office.js n'a pas pu se charger) : mode démo.
 if (typeof Office === "undefined") demarrer(false);
-else Office.onReady((info) => demarrer(info.host === Office.HostType.Excel));
+else Office.onReady((info) => {
+  // Enregistre la fonction appelée par le clic droit (runtime partagé).
+  Office.actions?.associate?.("envoyerSelection", envoyerSelection);
+  demarrer(info.host === Office.HostType.Excel);
+});
