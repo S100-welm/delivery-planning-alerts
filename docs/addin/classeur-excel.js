@@ -6,6 +6,10 @@
 const COULEURS = { live: "#E3D5F5", corrige: "#C6EFCE", erreur: "#FFC7CE" };
 const lettre = (n) => (n < 26 ? "" : lettre(Math.floor(n / 26) - 1)) + String.fromCharCode(65 + (n % 26));
 
+// .values ET .formulas lisent « +33 », « - rappel », « @x » comme des formules :
+// préfixe ' pour garder le texte tel quel (un nombre seul n'est pas concerné).
+const texte = (v) => (typeof v === "string" && /^\s*[+\-@]/.test(v) && !/^\s*[+-]?\d+([.,]\d+)?\s*$/.test(v) ? `'${v}` : v);
+
 export class ClasseurExcel {
   constructor() {
     this.entetes = [];
@@ -21,9 +25,11 @@ export class ClasseurExcel {
                       : ctx.workbook.worksheets.getActiveWorksheet();
   }
 
-  async lire() {
+  // nom = feuille à relire pendant une mission (épinglée) ; sinon la feuille active.
+  async lire(nom = null) {
     return Excel.run(async (ctx) => {
-      const ws = ctx.workbook.worksheets.getActiveWorksheet();
+      const ws = nom ? ctx.workbook.worksheets.getItem(nom)
+                     : ctx.workbook.worksheets.getActiveWorksheet();
       ws.load("name");
       const plage = ws.getUsedRange();
       // text = ce qu'affiche Excel (dates lisibles, pas 46379.5)
@@ -33,21 +39,36 @@ export class ClasseurExcel {
       this.nomFeuille = ws.name;
       this.autres = ctx.workbook.worksheets.items.map((w) => w.name).filter((n) => n !== ws.name);
       const vide = (r) => !r || r.every((v) => v === "" || v == null);
-      if (plage.values.every(vide)) return null; // feuille vide : getUsedRange renvoie quand même A1
-      // Ligne de titre au-dessus du tableau : ≤1 cellule remplie, ligne suivante pleine.
+      if (plage.values.every(vide)) {
+        // Feuille vide : vider le contexte — sinon l'IA continuerait à travailler sur le tableau précédent.
+        this.cible = ws.name; this.entetes = []; this.origine = { ligne: 0, col: 0 };
+        this.t = { feuille: ws.name, autres: this.autres, lettres: [], textes: [[]], ligneTitres: 1 };
+        return null;
+      }
+      // Titre(s) au-dessus du tableau : les vraies en-têtes sont la 1re ligne « pleine »
+      // suivie d'une ligne pleine aussi (gère titre seul, 2 colonnes, ligne vide).
       const nonVides = (r) => (r ?? []).filter((v) => v !== "" && v != null).length;
-      const decal = nonVides(plage.values[0]) <= 1 && nonVides(plage.values[1]) >= 3 ? 1 : 0;
+      const i = plage.values.slice(0, 10).findIndex((r, n) =>
+        nonVides(r) >= 2 && nonVides(plage.values[n + 1]) >= 2);
+      const decal = Math.max(0, i);
       this.origine = { ligne: plage.rowIndex + decal, col: plage.columnIndex };
       this.formules = plage.formulas.slice(decal);
       const lignes = plage.values.slice(decal);
       const [entetes = [], ...donnees] = lignes;
-      this.entetes = entetes.map((e) => String(e).trim());
+      // Deux colonnes du même nom : suffixe « (2) » pour que la 2e soit adressable (la 1re reste par défaut).
+      const vus = new Map();
+      this.entetes = entetes.map((e) => {
+        const n = String(e).trim(), v = (vus.get(n) ?? 0) + 1;
+        vus.set(n, v);
+        return v === 1 ? n : `${n} (${v})`;
+      });
       // Tableau générique pour le contexte IA : vrais n° de lignes + texte affiché.
       this.t = {
         feuille: ws.name, autres: this.autres,
-        lettres: this.entetes.map((_, i) => lettre(plage.columnIndex + i)),
+        lettres: this.entetes.map((_, j) => lettre(plage.columnIndex + j)),
         textes: plage.text.slice(decal),
         ligneTitres: this.origine.ligne + 1, // n° Excel de la ligne d'en-têtes
+        formules: this.formulesActives(),
       };
       this.cible = ws.name;
       return { entetes, lignes: donnees };
@@ -83,7 +104,7 @@ export class ClasseurExcel {
       const adresse = this.adresse(ligne, col);
       const c = this._ws(ctx).getRange(adresse);
       const avant = await this._snapshot(c, ctx);
-      c.values = [[valeur]];
+      c.values = [[texte(valeur)]];
       if (formatDate) c.numberFormat = [["dd/mm/yyyy hh:mm"]];
       await ctx.sync();
       return { adresse, snap: avant };
@@ -141,7 +162,7 @@ export class ClasseurExcel {
     return Excel.run(async (ctx) => {
       const c = this._ws(ctx).getRange(adresse);
       const avant = await this._snapshot(c, ctx);
-      if (estFormule) c.formulas = [[valeur]]; else c.values = [[valeur]];
+      if (estFormule) c.formulas = [[valeur]]; else c.values = [[texte(valeur)]];
       await ctx.sync();
       return avant;
     });
@@ -152,7 +173,11 @@ export class ClasseurExcel {
     return Excel.run(async (ctx) => {
       const ws = snap.feuille ? ctx.workbook.worksheets.getItem(snap.feuille) : this._ws(ctx);
       const c = ws.getRange(adresse);
-      if ("formule" in snap) c.formulas = [[snap.formule ?? ""]];
+      if ("formule" in snap) {
+        const v = snap.formule ?? "";
+        // Restaure le bon type : vraie formule par .formulas, texte par .values (+ échappement ')
+        if (String(v).startsWith("=")) c.formulas = [[v]]; else c.values = [[texte(v)]];
+      }
       if (snap.nombre) c.numberFormat = [[snap.nombre]];
       if ("fond" in snap) {
         if (snap.fond && snap.fond !== "#FFFFFF") c.format.fill.color = snap.fond;
@@ -204,7 +229,7 @@ export class ClasseurExcel {
     return Excel.run(async (ctx) => {
       const pl = this._ws(ctx).getRange(plage);
       const faits = await this._snapshotPlage(ctx, pl);
-      pl.formulas = Array.from({ length: pl.rowCount }, () => Array(pl.columnCount).fill(valeur));
+      pl.values = Array.from({ length: pl.rowCount }, () => Array(pl.columnCount).fill(texte(valeur)));
       await ctx.sync();
       return faits;
     });
@@ -214,38 +239,50 @@ export class ClasseurExcel {
   // La pile d'annulation accepte soit { adresse, snap }, soit { defaire }.
 
   // Restaure le contenu entier d'une plage (sert à annuler un tri).
-  async restaurerPlage(plage, formulas) {
+  // feuille = feuille où la plage a été lue : sans ça, annuler après un changement d'onglet écrase la mauvaise feuille.
+  async restaurerPlage(plage, formulas, feuille = null) {
     return Excel.run(async (ctx) => {
-      this._ws(ctx).getRange(plage).formulas = formulas;
+      const ws = feuille ? ctx.workbook.worksheets.getItem(feuille) : this._ws(ctx);
+      ws.getRange(plage).formulas = formulas.map((r) => r.map((v) =>
+        typeof v === "string" && !v.startsWith("=") ? texte(v) : v));
       await ctx.sync();
     });
   }
 
   async trier(plage, cleColonne, decroissant) {
     return Excel.run(async (ctx) => {
+      const feuille = this.cible;
       const pl = this._ws(ctx).getRange(plage);
-      pl.load("formulas,values,rowCount");
+      pl.load("formulas,values,rowCount,columnCount");
       await ctx.sync();
       const avant = pl.formulas; // état complet → le tri devient annulable
+      // Petites plages : on capture aussi les formats cellule par cellule,
+      // car le tri déplace les couleurs avec le contenu.
+      const faits = pl.rowCount * pl.columnCount <= 200 ? await this._snapshotPlage(ctx, pl) : null;
       // La 1re ligne = les en-têtes ? On trie la sous-plage en dessous, sinon ils partiraient dans les données.
+      // getResizedRange prend des ÉCARTS : -1 ligne, 0 colonne.
       const tete = (pl.values[0] ?? []).map((v) => String(v).trim());
       const cible = JSON.stringify(tete) === JSON.stringify(this.entetes)
-        ? pl.getOffsetRange(1, 0).getResizedRange(pl.rowCount - 1, tete.length)
+        ? pl.getOffsetRange(1, 0).getResizedRange(-1, 0)
         : pl;
       cible.sort.apply([{ key: cleColonne, ascending: !decroissant }]);
       await ctx.sync();
-      return { defaire: () => this.restaurerPlage(plage, avant) };
+      return { defaire: async () => {
+        await this.restaurerPlage(plage, avant, feuille);
+        for (const f of faits ?? []) await this.restaurerAdresse(f.adresse, f.snap);
+      } };
     });
   }
 
   async tableau(plage, nom) {
     return Excel.run(async (ctx) => {
+      const feuille = this.cible;
       const t = this._ws(ctx).tables.add(plage, true);
       if (nom) t.name = String(nom).replace(/\W/g, "_").slice(0, 50);
       t.load("name");
       await ctx.sync();
       return { defaire: () => Excel.run(async (c2) => {
-        this._ws(c2).tables.getItem(t.name).convertToRange();
+        c2.workbook.worksheets.getItem(feuille).tables.getItem(t.name).convertToRange();
         await c2.sync();
       }) };
     });
@@ -253,12 +290,18 @@ export class ClasseurExcel {
 
   async validerListe(plage, choix) {
     return Excel.run(async (ctx) => {
+      const feuille = this.cible;
+      const dv = this._ws(ctx).getRange(plage).dataValidation;
+      dv.load("rule");
+      await ctx.sync();
+      // On garde l'éventuelle liste déroulante existante : « Annuler » ne doit pas l'effacer.
+      const avant = dv.rule && Object.keys(dv.rule).length ? JSON.parse(JSON.stringify(dv.rule)) : null;
       // L'API veut des virgules dans « source », pas des « ; » du schéma IA.
-      this._ws(ctx).getRange(plage)
-         .dataValidation.rule = { list: { inCellDropDown: true, source: String(choix).split(";").join(",") } };
+      dv.rule = { list: { inCellDropDown: true, source: String(choix).split(";").join(",") } };
       await ctx.sync();
       return { defaire: () => Excel.run(async (c2) => {
-        this._ws(c2).getRange(plage).dataValidation.clear();
+        const dv2 = c2.workbook.worksheets.getItem(feuille).getRange(plage).dataValidation;
+        if (avant) dv2.rule = avant; else dv2.clear();
         await c2.sync();
       }) };
     });
@@ -266,12 +309,13 @@ export class ClasseurExcel {
 
   async filtrer(plage, cleColonne, valeurs) {
     return Excel.run(async (ctx) => {
+      const feuille = this.cible;
       const ws = this._ws(ctx);
       // autoFilter est sur la feuille, pas sur la plage (une plage n'a pas d'autoFilter).
       ws.autoFilter.apply(ws.getRange(plage), cleColonne, { filterOn: Excel.FilterOn.values, values: valeurs });
       await ctx.sync();
       return { defaire: () => Excel.run(async (c2) => {
-        this._ws(c2).autoFilter.clearCriteria();
+        c2.workbook.worksheets.getItem(feuille).autoFilter.clearCriteria();
         await c2.sync();
       }) };
     });
@@ -283,7 +327,7 @@ export class ClasseurExcel {
       cm.load("id");
       await ctx.sync();
       return { defaire: () => Excel.run(async (c2) => {
-        ctx.workbook.comments.getItem(cm.id).delete();
+        c2.workbook.comments.getItem(cm.id).delete();
         await c2.sync();
       }) };
     });
@@ -293,13 +337,14 @@ export class ClasseurExcel {
     const TYPES = { colonnes: Excel.ChartType.columnClustered, barres: Excel.ChartType.barClustered,
                     lignes: Excel.ChartType.line, secteurs: Excel.ChartType.pie };
     return Excel.run(async (ctx) => {
+      const feuille = this.cible;
       const ws = this._ws(ctx);
       const g = ws.charts.add(TYPES[variante] ?? Excel.ChartType.columnClustered, ws.getRange(plage), "Auto");
       if (titre) { g.title.text = String(titre); g.title.visible = true; }
       g.load("name");
       await ctx.sync();
       return { defaire: () => Excel.run(async (c2) => {
-        this._ws(c2).charts.getItem(g.name).delete();
+        c2.workbook.worksheets.getItem(feuille).charts.getItem(g.name).delete();
         await c2.sync();
       }) };
     });
@@ -307,12 +352,13 @@ export class ClasseurExcel {
 
   async figer(lignes, colonnes) {
     return Excel.run(async (ctx) => {
+      const feuille = this.cible;
       const fp = this._ws(ctx).freezePanes;
       if (lignes) fp.freezeRows(lignes);
       if (colonnes) fp.freezeColumns(colonnes);
       await ctx.sync();
       return { defaire: () => Excel.run(async (c2) => {
-        this._ws(c2).freezePanes.unfreeze();
+        c2.workbook.worksheets.getItem(feuille).freezePanes.unfreeze();
         await c2.sync();
       }) };
     });
@@ -322,7 +368,7 @@ export class ClasseurExcel {
   async creerFeuille(nom, contenu) {
     const lignes = contenu.split("\n").map((l) => l.split(";"));
     const largeur = Math.max(...lignes.map((l) => l.length));
-    const valeurs = lignes.map((l) => [...l, ...Array(largeur - l.length).fill("")]);
+    const valeurs = lignes.map((l) => [...l, ...Array(largeur - l.length).fill("")].map(texte));
     const nomFeuille = String(nom).trim();
     return Excel.run(async (ctx) => {
       const ws = ctx.workbook.worksheets.add(nomFeuille);
@@ -334,6 +380,16 @@ export class ClasseurExcel {
         c2.workbook.worksheets.getItem(nomFeuille).delete();
         await c2.sync();
       }) };
+    });
+  }
+
+  // true si une cellule de la plage contient une formule — le mode autonome refuse de l'écraser.
+  async plageAFormule(plage) {
+    return Excel.run(async (ctx) => {
+      const pl = this._ws(ctx).getRange(plage);
+      pl.load("formulas");
+      await ctx.sync();
+      return pl.formulas.some((r) => r.some((v) => typeof v === "string" && v.startsWith("=")));
     });
   }
 
@@ -373,11 +429,15 @@ export class ClasseurExcel {
   }
 
   // Mise en forme conditionnelle sur Statut + Priorité, comme generer_modele.py,
-  // puis ajuste la largeur des colonnes. Relançable : les règles sont remplacées.
+  // puis ajuste la largeur des colonnes. Renvoie { defaire } : les règles existantes
+  // (textComparison) sont capturées avant clearAll et restaurées à l'annulation.
+  // shortcut: les autres types de MFC (barres de données, échelles…) ne sont pas restaurés.
   async mettreEnForme(nbLignes) {
     return Excel.run(async (ctx) => {
+      const feuille = this.cible;
       const ws = this._ws(ctx);
-      const debut = this.origine.ligne + 1, fin = this.origine.ligne + nbLignes;
+      // origine.ligne = index 0 de l'en-tête → Excel : en-tête à origine.ligne+1, données ensuite.
+      const debut = this.origine.ligne + 2, fin = this.origine.ligne + 1 + nbLignes;
       const col = (nom) => { const i = this.entetes.indexOf(nom); return i < 0 ? null : lettre(this.origine.col + i); };
       const regle = (plage, texte, fond, encre, gras = false) => {
         const cf = plage.conditionalFormats.add(Excel.ConditionalFormatType.containsText);
@@ -386,9 +446,29 @@ export class ClasseurExcel {
         cf.textComparison.format.font.color = encre;
         if (gras) cf.textComparison.format.font.bold = true;
       };
+      // Snapshot des règles « contient du texte » existantes avant clearAll.
+      const capture = async (plage) => {
+        const cfs = plage.conditionalFormats;
+        cfs.load("items/type");
+        await ctx.sync();
+        const regles = [];
+        for (const cf of cfs.items) {
+          if (cf.type !== Excel.ConditionalFormatType.containsText) continue;
+          cf.textComparison.rule.load("text");
+          cf.textComparison.format.fill.load("color");
+          cf.textComparison.format.font.load("color,bold");
+          regles.push(cf);
+        }
+        await ctx.sync();
+        return regles.map((cf) => ({
+          texte: cf.textComparison.rule.text, fond: cf.textComparison.format.fill.color,
+          encre: cf.textComparison.format.font.color, gras: cf.textComparison.format.font.bold }));
+      };
+      const avant = []; // { plage: "A2:A16", regles }
       const s = col("Statut");
       if (s) {
         const plage = ws.getRange(`${s}${debut}:${s}${fin}`);
+        avant.push({ plage: `${s}${debut}:${s}${fin}`, regles: await capture(plage) });
         plage.conditionalFormats.clearAll();
         regle(plage, "Retard", "#FFC7CE", "#9C0006");
         regle(plage, "Litige", "#FFEB9C", "#9C6500");
@@ -397,11 +477,27 @@ export class ClasseurExcel {
       const p = col("Priorité");
       if (p) {
         const plage = ws.getRange(`${p}${debut}:${p}${fin}`);
+        avant.push({ plage: `${p}${debut}:${p}${fin}`, regles: await capture(plage) });
         plage.conditionalFormats.clearAll();
         regle(plage, "Critique", null, "#FF0000", true);
       }
       ws.getUsedRange().format.autofitColumns();
       await ctx.sync();
+      return { defaire: () => Excel.run(async (c2) => {
+        const ws2 = c2.workbook.worksheets.getItem(feuille);
+        for (const { plage, regles } of avant) {
+          const pl2 = ws2.getRange(plage);
+          pl2.conditionalFormats.clearAll();
+          for (const r of regles) {
+            const cf = pl2.conditionalFormats.add(Excel.ConditionalFormatType.containsText);
+            cf.textComparison.rule = { operator: Excel.ConditionalTextOperator.contains, text: r.texte };
+            if (r.fond && r.fond !== "#FFFFFF") cf.textComparison.format.fill.color = r.fond;
+            cf.textComparison.format.font.color = r.encre;
+            if (r.gras) cf.textComparison.format.font.bold = true;
+          }
+        }
+        await c2.sync();
+      }) };
     });
   }
 }

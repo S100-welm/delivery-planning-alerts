@@ -63,6 +63,8 @@ export function contexte(t, resultat) {
       `KPI : ${k.total} livraisons, ${k.livrees} livrées, ${k.retards} en retard, ${k.litiges} litiges, ponctualité ${k.otd ?? "n/a"} %.`,
       `Points détectés : ${resultat.problemes.map((p) => `${p.type} ligne ${p.ligne} (${p.id ?? "?"})`).join(", ") || "aucun"}.`);
   }
+  if (t.formules?.length) blocs.push(
+    `Cellules avec formule : ${t.formules.slice(0, 20).join(" ; ")}${t.formules.length > 20 ? ` … +${t.formules.length - 20} autres` : ""}.`);
   blocs.push(
     `Feuille : ${t.feuille}. Autres feuilles : ${(t.autres ?? []).join(", ") || "aucune"}.`,
     `Colonnes : ${(t.textes?.[0] ?? []).map((e, i) => `${t.lettres[i]}=${e}`).join(" ; ")}.`,

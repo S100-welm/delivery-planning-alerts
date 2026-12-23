@@ -84,6 +84,20 @@ export class ClasseurDemo {
     return i < 0 ? null : lettre(i) + ligne;
   }
 
+  // Même contrat que ClasseurExcel.plageAFormule : le mode autonome refuse d'écraser une formule.
+  async plageAFormule(plage) {
+    const [a, b] = plage.split(":");
+    const de = (a) => ({ c: a.charCodeAt(0) - 65, l: parseInt(a.slice(1), 10) });
+    const p = de(a), q = de(b ?? a);
+    for (let l = Math.min(p.l, q.l); l <= Math.max(p.l, q.l); l++)
+      for (let c = Math.min(p.c, q.c); c <= Math.max(p.c, q.c); c++) {
+        const i = l - 2;
+        const v = i >= 0 && i < this.lignes.length ? this.lignes[i][c] : this.extras.get(lettre(c) + l);
+        if (typeof v === "string" && v.startsWith("=")) return true;
+      }
+    return false;
+  }
+
   // Renvoie {adresse, snap} comme ClasseurExcel : corrections annulables aussi en démo.
   async ecrire(ligne, col, valeur) {
     const adresse = this.adresse(ligne, col);
@@ -248,7 +262,16 @@ export class ClasseurDemo {
     const titres = corps.insertRow();
     titres.className = "entetes";
     titres.append(Object.assign(document.createElement("th"), { textContent: "1" }));
-    ENTETES.forEach((e) => titres.insertCell().textContent = e);
+    ENTETES.forEach((e, j) => {
+      const td = titres.insertCell();
+      td.textContent = e;
+      const cle = lettre(j) + "1";
+      td.dataset.cellule = cle;
+      const st = this.styles.get(cle);
+      if (st?.fond) td.style.background = st.fond;
+      if (st?.encre) td.style.color = st.encre;
+      if (st?.gras) td.style.fontWeight = "700";
+    });
 
     const extraMax = Math.max(0, ...[...this.extras.keys()].map((k) => parseInt(k.slice(1), 10) - 2));
     const total = Math.max(this.lignes.length + 6, 22, this.lignes.length + extraMax + 4);

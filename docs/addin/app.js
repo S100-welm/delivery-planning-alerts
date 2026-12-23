@@ -1,6 +1,6 @@
 // Volet « Assistant Planning » : analyse en direct, cartes de décision, questions.
 /* global Office, Excel */
-import { analyser, formatDate, messageClient, prochainId } from "./regles.js";
+import { analyser, excelVersDate, formatDate, messageClient, prochainId } from "./regles.js";
 import { ClasseurDemo } from "./classeur-demo.js";
 import { ClasseurExcel } from "./classeur-excel.js";
 import { contexte, demander, demanderEnFile, validerActions, raisonsRefus, reglages } from "./ia.js";
@@ -51,13 +51,17 @@ async function lancerAnalyse() {
       return;
     }
     resultat = analyser(donnees.entetes, donnees.lignes, new Date());
-    if (resultat.erreur) return void dire(resultat.erreur, "erreur");
+    if (resultat.erreur) return void dire(
+      `J'ai lu le tableau (${donnees.lignes.length} ligne(s)) — ce n'est pas un planning de livraisons, mais tu peux me poser des questions ou me demander d'écrire dedans.`);
 
     const cartes = resultat.problemes.filter((p) => p.type !== "H2");
     const resume = el("p", { className: "msg" }, "J'ai lu ", el("strong", { textContent: `${resultat.kpi.total} livraisons` }), ". ",
       cartes.length ? el("strong", { textContent: `${cartes.length} point${cartes.length > 1 ? "s" : ""}` }) : "Rien d'urgent",
       cartes.length ? (cartes.length > 1 ? " attendent ta décision." : " attend ta décision.") : " à signaler.");
     ajouter(resume);
+    // Les cartes d'alerte d'abord : une carte de correction en attente ne doit pas les masquer.
+    if (resultat.problemes.length) dire("Voici ce qui demande ton attention, du plus urgent au moins urgent :");
+    afficherCartes(resultat.problemes);
     // Les corrections ne partent plus toutes seules : carte de confirmation d'abord,
     // puis « Annuler » possible (snapshots par cellule), comme toute autre modification.
     if (resultat.corrections.length) {
@@ -65,8 +69,6 @@ async function lancerAnalyse() {
     } else {
       await corrigerEnDirect([]);
     }
-    if (resultat.problemes.length) dire("Voici ce qui demande ton attention, du plus urgent au moins urgent :");
-    afficherCartes(resultat.problemes);
   } catch (e) {
     fil.replaceChildren();
     dire(`Excel n'a pas répondu (${e.message}). Relance l'analyse avec le bouton en haut.`, "erreur");
@@ -76,18 +78,28 @@ async function lancerAnalyse() {
   }
 }
 
+// Vrai n° de ligne Excel pour les cartes : les livraisons numérotent en
+// « ligne de tableau » (en-tête = 1), pas en ligne Excel (titre éventuel + en-tête).
+const numLigne = (l) => (classeur?.origine?.ligne ?? 0) + l;
+
+// Un sériel Excel (46379.8125) affiché tel quel dans une carte serait incompréhensible.
+const afficherValeur = (v) =>
+  typeof v === "number" && v > 30000 && v < 80000 ? formatDate(excelVersDate(v)) : v;
+
 // Carte de confirmation des corrections auto : liste réelle cellule par cellule.
 function confirmerCorrections(corrections) {
   const lignes = corrections.slice(0, 8).map((c) =>
-    `${classeur.adresse(c.ligne, c.col) ?? `ligne ${c.ligne}`} : « ${c.avant} » → « ${c.apres} »`);
+    `${classeur.adresse(c.ligne, c.col) ?? `ligne ${numLigne(c.ligne)}`} : « ${afficherValeur(c.avant)} » → « ${afficherValeur(c.apres)} »`);
   const c = carte({ ton: "question", titre: `${corrections.length} correction${corrections.length > 1 ? "s" : ""} proposée${corrections.length > 1 ? "s" : ""}` },
     ...lignes.map((d) => el("p", { className: "dim", textContent: `• ${d}` })),
     corrections.length > 8 ? el("p", { className: "dim", textContent: `… et ${corrections.length - 8} autres` }) : null);
   ajouter(c);
+  const feuille = classeur.cible; // la proposition vise cette feuille, pas celle affichée plus tard
   return new Promise((res) => {
     const fermer = (ok, msg) => { terminer(c, msg); res(ok); };
     c.append(el("div", { className: "actions" },
       btn("Appliquer", () => {
+        if (classeur.cible !== feuille) { dire(`Tu as changé de feuille — cette proposition visait « ${feuille} ».`, "erreur"); return fermer(false); }
         c.querySelectorAll("button, input").forEach((b) => (b.disabled = true));
         res(true);
       }, "pri"),
@@ -180,8 +192,9 @@ function carteProbleme(p) {
       const actions = el("div", { className: "actions" }, btn("Préparer le message", () => preparerMessage(c, l), "pri"));
       if (l.Statut !== "Retard") {
         actions.append(btn("Marquer en retard", async () => {
-          terminer(c, `Statut de la ligne ${p.ligne} passé en « Retard ».`);
-          await ecrireEnDirect(p.ligne, "Statut", "Retard");
+          terminer(c, `Statut de la ligne ${numLigne(p.ligne)} passé en « Retard ».`);
+          const fait = await ecrireEnDirect(p.ligne, "Statut", "Retard");
+          if (fait) avecAnnulation(c, [fait]);
         }));
       }
       actions.append(voir(p), btn("Plus tard", () => c.remove(), "discret"));
@@ -203,10 +216,10 @@ function carteProbleme(p) {
       return carteDoublon(p);
     default: {
       const textes = {
-        VIDE: [`Ligne ${p.ligne} : ${LIBELLES[p.col] ?? p.col} manquant`, "Sans cette information, je ne peux pas suivre la livraison."],
-        EMAIL: [`Ligne ${p.ligne} : email incorrect`, `« ${l.Email_Contact} » n'est pas une adresse valide.`],
-        VALEUR: [`Ligne ${p.ligne} : ${LIBELLES[p.col] ?? p.col} inconnu`, `« ${l[p.col]} » ne fait pas partie des choix : ${p.info.choix?.join(", ")}.`],
-        DATE: [`Ligne ${p.ligne} : date illisible`, `« ${l["Date_Heure_Prévue"]} » : écris-la sous la forme 22/12/2026 14:30.`],
+        VIDE: [`Ligne ${numLigne(p.ligne)} : ${LIBELLES[p.col] ?? p.col} manquant`, "Sans cette information, je ne peux pas suivre la livraison."],
+        EMAIL: [`Ligne ${numLigne(p.ligne)} : email incorrect`, `« ${l.Email_Contact} » n'est pas une adresse valide.`],
+        VALEUR: [`Ligne ${numLigne(p.ligne)} : ${LIBELLES[p.col] ?? p.col} inconnu`, `« ${l[p.col]} » ne fait pas partie des choix : ${p.info.choix?.join(", ")}.`],
+        DATE: [`Ligne ${numLigne(p.ligne)} : date illisible`, `« ${l["Date_Heure_Prévue"]} » : écris-la sous la forme 22/12/2026 14:30.`],
       };
       const [titre, texte] = textes[p.type];
       return carte({ ton: "info", compacte: true, titre, texte }, el("div", { className: "actions" }, voir(p)));
@@ -223,16 +236,17 @@ function carteDoublon(p) {
     conseil ? el("small", { textContent: conseil }) : null);
   const c = carte({ ton: "question", titre: "Deux livraisons ont le même numéro",
     texte: `Les lignes ${p.info.lignes.join(" et ")} portent toutes ${p.info.lignes.length > 2 ? "" : "les deux "}${p.id}. Que veux-tu faire ?` },
-    choix("renumeroter", `Renuméroter la ligne ${p.ligne} en ${nouveau}`, "conseillé", true),
+    choix("renumeroter", `Renuméroter la ligne ${numLigne(p.ligne)} en ${nouveau}`, "conseillé", true),
     choix("laisser", "Laisser tel quel"),
     choix("autre", "Autre chose…"));
   c.append(el("div", { className: "actions" }, btn("Valider", async () => {
     const v = c.querySelector(`input[name="${nom}"]:checked`)?.value;
     if (v === "autre") return void $("#question").focus();
     if (v === "laisser") return terminer(c, "D'accord, je n'y touche pas.");
-    terminer(c, `Ligne ${p.ligne} renumérotée en ${nouveau}.`);
+    terminer(c, `Ligne ${numLigne(p.ligne)} renumérotée en ${nouveau}.`);
     resultat.livraisons.push({ "ID_Expédition": nouveau }); // pour que le prochain doublon prenne le numéro suivant
-    await ecrireEnDirect(p.ligne, "ID_Expédition", nouveau);
+    const fait = await ecrireEnDirect(p.ligne, "ID_Expédition", nouveau);
+    if (fait) avecAnnulation(c, [fait]);
   }, "pri"), voir(p)));
   return c;
 }
@@ -242,11 +256,13 @@ async function ecrireEnDirect(ligne, col, valeur) {
     await classeur.selectionner(ligne, col);
     await classeur.marquer(ligne, col, "live");
     await pause(PAUSE_MS);
-    await classeur.ecrire(ligne, col, valeur);
+    const fait = await classeur.ecrire(ligne, col, valeur);
     await classeur.marquer(ligne, col, "corrige");
     setTimeout(() => classeur.marquer(ligne, col, null).catch(() => {}), 1500);
+    return fait; // { adresse, snap } → le bouton « Annuler » de la carte
   } catch (e) {
     dire(`Je n'ai pas pu modifier ${classeur.adresse(ligne, col)} (${e.message}).`, "erreur");
+    return null;
   }
 }
 
@@ -460,7 +476,9 @@ async function verifierAction(a) {
   if (!["ecrire", "formule"].includes(a.type) || a.plage) return true;
   const lu = await classeur.lireAdresse(a.adresse);
   if (lu.erreur) return false;
-  return String(lu.formule) === String(a.type === "formule" ? a.formule : a.valeur);
+  const attendu = String(a.type === "formule" ? a.formule : a.valeur);
+  // Texte échappé par ' : Excel peut relire « +33 » ou « '+33 » — les deux sont acceptés.
+  return [lu.formule, lu.valeur].map(String).some((v) => v === attendu || v === `'${attendu}`);
 }
 
 // Tout est annulable désormais : cellules (snapshots) et structures ({ defaire }).
@@ -506,10 +524,12 @@ async function confirmerActions(actions) {
   const c = carte({ ton: "question", titre: `Modification${actions.length > 1 ? "s" : ""} proposée${actions.length > 1 ? "s" : ""}` },
     ...lignes.map((d) => el("p", { className: "dim", textContent: `• ${d}` })));
   ajouter(c);
+  const feuille = classeur.cible; // la proposition vise cette feuille, pas celle affichée plus tard
   return new Promise((res) => {
     const fermer = (ok, msg) => { terminer(c, msg); res(ok); };
     c.append(el("div", { className: "actions" },
       btn("Appliquer", () => {
+        if (classeur.cible !== feuille) { dire(`Tu as changé de feuille — cette proposition visait « ${feuille} ».`, "erreur"); return fermer(false); }
         c.querySelectorAll("button, input").forEach((b) => (b.disabled = true)); // anti double-clic
         res(true); // la carte reste visible pendant l'exécution, verrouillée
       }, "pri"),
@@ -561,13 +581,15 @@ function avecAnnulation(c, faits, label = "Annuler") {
 // observe → propose → confirmation → exécute → vérifie → itère (max 5).
 const TOURS_MAX = 5;
 let autonome = false;                 // désactivé par défaut : rien sans confirmation
+let enMission = false;                // un changement d'onglet pendant une mission est ignoré
 const historique = [];                // mémoire courte : derniers échanges
 
 // Relit le planning sans rien corriger : l'IA raisonne sur l'état réel, pas sur un souvenir.
+// nom = feuille épinglée (pendant une mission) ; sinon la feuille active.
 let brut = null; // dernier tableau lu, même si ce n'est pas un planning
 
-async function relirePlanning() {
-  const d = await classeur.lire().catch(() => null);
+async function relirePlanning(nom = null) {
+  const d = await classeur.lire(nom).catch(() => null);
   brut = d;
   try { resultat = d ? analyser(d.entetes, d.lignes, new Date()) : null; } catch { resultat = null; }
   return resultat;
@@ -575,6 +597,7 @@ async function relirePlanning() {
 
 // Changement de feuille : l'assistant suit — il relit le nouveau tableau et le dit.
 async function surNouvelleFeuille() {
+  if (enMission) return; // la mission reste épinglée sur sa feuille de départ
   const frais = await relirePlanning();
   const nom = classeur.nomFeuille ?? "cette feuille";
   if (!frais) return void dire(`Feuille « ${nom} » : vide ou illisible — je n'y vois rien à analyser.`);
@@ -605,9 +628,12 @@ async function mission(demande) {
   const ctxFichiers = ctxPiecesTexte(attachees);
   rendrePieces();
   let attente = ajouter(el("p", { className: "reflexion", textContent: "En attente…" }));
+  enMission = true;
   try {
+    let feuilleMission = null; // feuille de départ : la mission n'y dévie pas si l'utilisateur change d'onglet
     for (let tour = 1; tour <= TOURS_MAX; tour++) {
-      const frais = await relirePlanning();
+      const frais = await relirePlanning(feuilleMission);
+      feuilleMission = classeur.cible;
       const ctxBase = classeur.t ? contexte(classeur.t, frais) : null;
       if (!ctxBase) { attente.remove(); return finir("La feuille active est vide — rien à analyser.", pile, demande); }
       let r;
@@ -625,9 +651,11 @@ async function mission(demande) {
       if (autonome) {
         for (let i = valides.length - 1; i >= 0; i--) {
           const a = valides[i];
-          if (!["ecrire", "formule"].includes(a.type) || a.plage) continue;
-          const lu = await classeur.lireAdresse(a.adresse).catch(() => null);
-          if (lu && String(lu.formule ?? "").startsWith("=")) {
+          if (!["ecrire", "formule"].includes(a.type)) continue;
+          const toucheFormule = a.plage
+            ? await classeur.plageAFormule(a.plage).catch(() => false)
+            : (await classeur.lireAdresse(a.adresse).catch(() => null))?.formule?.startsWith?.("=");
+          if (toucheFormule) {
             raisonsRefus.set(a, "la cellule contient une formule — le mode autonome ne l'écrase pas");
             valides.splice(i, 1); refusees.push(a);
           }
@@ -651,6 +679,7 @@ async function mission(demande) {
     }
     return finir("J'ai fait 5 étapes sans tout terminer — vérifie le résultat.", pile, demande);
   } finally {
+    enMission = false;
     // Plantage en cours de mission (Google coupé, erreur Excel…) : ce qui est déjà
     // appliqué doit pouvoir s'annuler — la carte « Tout annuler » apparaît quand même.
     if (pile.length && !pile.montree) {
@@ -747,7 +776,9 @@ function carteEcritureSiBesoin(q) {
 // ---------- Questions ----------
 function reponseGuidee(q) {
   const k = resultat?.kpi;
-  if (!k) return "Lance d'abord l'analyse avec le bouton en haut.";
+  if (!k) return classeur?.t?.lettres?.length
+    ? "J'ai lu le tableau de cette feuille — ce n'est pas un planning, mais pose-moi une question dessus (stats, tri, couleurs…)."
+    : "Lance d'abord l'analyse avec le bouton en haut.";
   const s = q.toLowerCase();
   if (s.includes("transporteur") || s.includes("ponctuel")) {
     const liste = Object.entries(k.parTransporteur);
@@ -777,8 +808,10 @@ function repondreStyle(s) {
   c.append(el("div", { className: "actions" },
     btn("Appliquer", async () => {
       terminer(c, "Mise en forme appliquée : couleurs des statuts, « Critique » en gras rouge, colonnes ajustées.");
-      try { await classeur.mettreEnForme(resultat.livraisons.length); }
-      catch (e) { dire(`Excel n'a pas pu appliquer la mise en forme (${e.message}).`, "erreur"); }
+      try {
+        const fait = await classeur.mettreEnForme(resultat.livraisons.length);
+        if (fait) avecAnnulation(c, [fait]);
+      } catch (e) { dire(`Excel n'a pas pu appliquer la mise en forme (${e.message}).`, "erreur"); }
     }, "pri"),
     btn("Non merci", () => terminer(c, "D'accord, je ne touche à rien."), "discret")));
   ajouter(c);
