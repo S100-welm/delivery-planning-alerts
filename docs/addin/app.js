@@ -327,6 +327,42 @@ function ctxSelection() {
   return `\nSélection jointe (${selectionLibre.adresse}) :\n${lignes}`;
 }
 
+// ---------- Pièces jointes (images → vision Gemini ; textes → contexte) ----------
+const piecesJointes = [];
+
+async function joindreFichier(f) {
+  const lire = (as) => new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(r.result);
+    r.onerror = rej;
+    as === "text" ? r.readAsText(f) : r.readAsDataURL(f);
+  });
+  if (f.type.startsWith("image/")) {
+    if (f.size > 4 * 1024 * 1024) return dire(`« ${f.name} » est trop lourd pour l'IA (max 4 Mo).`);
+    const b64 = (await lire("dataURL")).split(",")[1];
+    piecesJointes.push({ nom: f.name, mime: f.type, data: b64 });
+  } else if (f.type.startsWith("text/") || /\.(csv|md|json|log|txt)$/i.test(f.name)) {
+    if (f.size > 100 * 1024) return dire(`« ${f.name} » est trop lourd (max 100 Ko de texte).`);
+    piecesJointes.push({ nom: f.name, texte: (await lire("text")).slice(0, 10000) });
+  } else {
+    return dire(`« ${f.name} » : format non pris en charge — images, .txt, .csv, .md, .json.`);
+  }
+  rendrePieces();
+}
+
+function rendrePieces() {
+  const boite = $("#pieces");
+  boite.replaceChildren(...piecesJointes.map((p, i) => el("span", { className: "chip" },
+    el("span", { textContent: `${p.mime ? "image" : "texte"} · ${p.nom}` }),
+    el("button", { type: "button", ariaLabel: `Retirer ${p.nom}`, textContent: "×",
+                   onclick: () => { piecesJointes.splice(i, 1); rendrePieces(); } }))));
+  boite.hidden = !piecesJointes.length;
+}
+
+// Contexte texte des fichiers joints (les images partent en parts séparées).
+const ctxPiecesTexte = (liste) =>
+  liste.filter((p) => p.texte).map((p) => `\nFichier joint « ${p.nom} » :\n${p.texte}`).join("");
+
 // Clic droit dans Excel → « Envoyer à l'assistant » (ExecuteFunction du manifeste).
 // Même runtime partagé que le volet : s'il est ouvert on appelle directement,
 // sinon on dépose en localStorage pour le prochain démarrage.
@@ -388,6 +424,7 @@ async function appliquerAction(a) {
     }
     case "graphique": return classeur.grapher(a.plage, a.variante, a.titre);
     case "figer": return classeur.figer(a.lignes, a.colonnes);
+    case "feuille": return classeur.creerFeuille(a.nom, a.contenu);
     default: throw new Error(`action « ${a.type} » inconnue`);
   }
 }
@@ -404,7 +441,7 @@ async function verifierAction(a) {
   return String(lu.formule) === String(a.type === "formule" ? a.formule : a.valeur);
 }
 
-const NON_ANNULABLE = new Set(["tri", "filtre", "tableau", "commentaire", "graphique", "figer"]);
+const NON_ANNULABLE = new Set(["tri", "filtre", "tableau", "commentaire", "graphique", "figer", "feuille"]);
 
 // La carte dit toujours la VÉRITÉ (cible : « ancien » → « nouveau ») ;
 // l'explication de l'IA est affichée en dessous, jamais à la place.
@@ -422,6 +459,7 @@ async function decrire(a) {
     case "commentaire": verite = `${ou} : commentaire « ${a.texte} »`; break;
     case "graphique": verite = `graphique ${a.variante ?? "colonnes"} sur ${a.plage}${a.titre ? ` (« ${a.titre} »)` : ""}`; break;
     case "figer": verite = `figer ${a.lignes} ligne(s) et ${a.colonnes} colonne(s)`; break;
+    case "feuille": verite = `créer la feuille « ${a.nom} » avec un tableau de ${String(a.contenu).split("\n").length} lignes`; break;
     case "ecrire":
       verite = a.plage ? `${a.plage} : écrire « ${a.valeur} » dans chaque cellule` : await decrireCellule(ou, `« ${a.valeur} »`);
       break;
@@ -523,6 +561,9 @@ function finir(reponse, pile, demande) {
 
 async function mission(demande) {
   const journal = [], pile = [];
+  const attachees = piecesJointes.splice(0); // images : envoyées au premier appel seulement
+  const ctxFichiers = ctxPiecesTexte(attachees);
+  rendrePieces();
   let attente = ajouter(el("p", { className: "reflexion", textContent: "En attente…" }));
   for (let tour = 1; tour <= TOURS_MAX; tour++) {
     const frais = await relirePlanning();
@@ -531,13 +572,14 @@ async function mission(demande) {
     try {
       r = await demanderEnFile(() => {
         attente.textContent = `Réflexion… (étape ${tour}/${TOURS_MAX})`;
-        return demander(demande, contexte(frais, classeur) + ctxSelection() + memoire() + formaterJournal(journal), reglages.cle, reglages.modele);
+        return demander(demande, contexte(frais, classeur) + ctxSelection() + memoire() + ctxFichiers + formaterJournal(journal),
+                        reglages.cle, reglages.modele, tour === 1 ? attachees.filter((p) => p.mime) : []);
       });
     } finally {
       attente.remove(); // sinon « Réflexion… » reste affiché pour toujours en cas d'erreur
     }
     const { valides, refusees } = validerActions(r.actions);
-    if (refusees.length) dire(`${refusees.length} action(s) proposée(s) par l'IA refusée(s) : non autorisée(s) ou invalide(s).`);
+    if (refusees.length) dire(`${refusees.length} action(s) proposée(s) par l'IA refusée(s) (${[...new Set(refusees.map((a) => a?.type ?? "?"))].join(", ")}) : non autorisée(s) ou invalide(s).`);
     if (!valides.length && !refusees.length) return finir(r.reponse, pile, demande);
     if (valides.length) {
       // Mode autonome : pas de carte de confirmation — tout est exécuté puis affiché avec « Tout annuler ».
@@ -741,6 +783,8 @@ function demarrer(dansExcel) {
   $("#reglages").onsubmit = (e) => { e.preventDefault(); reglages.enregistrer($("#cle").value, $("#modele").value); majEtatIA(); ouvrirReglages(); };
   $("#btn-oublier").onclick = () => { reglages.enregistrer("", ""); majEtatIA(); ouvrirReglages(); };
   $("#btn-plus").onclick = () => ($("#menu-actions").hidden ? montrerMenu(ACTIONS) : fermeMenu());
+  $("#btn-pj").onclick = () => $("#pj").click();
+  $("#pj").onchange = async (e) => { for (const f of e.target.files) await joindreFichier(f); e.target.value = ""; };
   $("#question").addEventListener("input", () => {
     const v = $("#question").value;
     if (!v.startsWith("/")) return void fermeMenu();

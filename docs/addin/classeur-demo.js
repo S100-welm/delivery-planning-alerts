@@ -189,6 +189,19 @@ export class ClasseurDemo {
   async figer() { return []; }
   async grapher() { throw new Error("les graphiques ne sont pas disponibles dans la démo"); }
 
+  // En démo pas de vraie feuille : le tableau est écrit sous le planning, visible.
+  async creerFeuille(nom, contenu) {
+    const lignes = contenu.split("\n").map((l) => l.split(";"));
+    const base = this.lignes.length + 3;
+    lignes.forEach((r, i) => r.forEach((v, j) => {
+      const cle = lettre(j) + (base + i);
+      this.extras.set(cle, v);
+      if (i === 0) this.styles.set(cle, { gras: true });
+    }));
+    this.rendre();
+    return [];
+  }
+
   async lireSelection() {
     if (!this.selection) return null;
     const j = this.selection.charCodeAt(0) - 65;
@@ -219,7 +232,8 @@ export class ClasseurDemo {
     titres.append(Object.assign(document.createElement("th"), { textContent: "1" }));
     ENTETES.forEach((e) => titres.insertCell().textContent = e);
 
-    const total = Math.max(this.lignes.length + 6, 22);
+    const extraMax = Math.max(0, ...[...this.extras.keys()].map((k) => parseInt(k.slice(1), 10) - 2));
+    const total = Math.max(this.lignes.length + 6, 22, this.lignes.length + extraMax + 4);
     for (let i = 0; i < total - 1; i++) {
       const ligne = i + 2, valeurs = this.lignes[i] ?? [];
       if (this.filtre && i < this.lignes.length && !this.filtre.garder.has(String(valeurs[this.filtre.col]).trim())) continue;

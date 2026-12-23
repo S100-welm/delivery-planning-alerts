@@ -244,6 +244,20 @@ export class ClasseurExcel {
     });
   }
 
+  // Crée une nouvelle feuille avec un tableau complet (contenu : « titre;titre\nval;val »).
+  async creerFeuille(nom, contenu) {
+    const lignes = contenu.split("\n").map((l) => l.split(";"));
+    const largeur = Math.max(...lignes.map((l) => l.length));
+    const valeurs = lignes.map((l) => [...l, ...Array(largeur - l.length).fill("")]);
+    return Excel.run(async (ctx) => {
+      const ws = ctx.workbook.worksheets.add(String(nom).trim());
+      ws.getRangeByIndexes(0, 0, valeurs.length, largeur).values = valeurs;
+      ws.getRangeByIndexes(0, 0, 1, largeur).format.font.bold = true;
+      await ctx.sync();
+      return [];
+    });
+  }
+
   // Lecture ponctuelle de la sélection courante (bouton « Joindre la sélection »).
   async lireSelection() {
     return Excel.run(async (ctx) => {

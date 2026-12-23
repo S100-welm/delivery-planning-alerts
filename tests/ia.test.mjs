@@ -140,4 +140,7 @@ test("actionValide : nouveaux types (tri, tableau, validation, commentaire, grap
   assert.ok(!actionValide({ type: "validation", plage: "F2:F16", choix: "" }));
   assert.ok(!actionValide({ type: "tri", plage: "A2:I16" }));          // colonne obligatoire
   assert.ok(!actionValide({ type: "commentaire", adresse: "F3" }));   // texte obligatoire
+  assert.ok(actionValide({ type: "feuille", nom: "Stats", contenu: "Transporteur;Retards\nGEODIS;3" }));
+  assert.ok(!actionValide({ type: "feuille", nom: "Stats" }));                    // contenu obligatoire
+  assert.ok(!actionValide({ type: "feuille", nom: "A".repeat(31), contenu: "x" })); // nom trop long
 });

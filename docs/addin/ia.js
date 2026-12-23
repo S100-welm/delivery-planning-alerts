@@ -17,7 +17,9 @@ const SYSTEME = "Tu es l'assistant d'un exploitant transport (planning de livrai
   "commentaire {adresse ou ligne+colonne, texte} ; " +
   "graphique {plage, variante \"colonnes|barres|lignes|secteurs\", titre} ; " +
   "filtre {plage, colonne, choix \"valeurs à garder séparées par ;\"} ; " +
-  "figer {lignes, colonnes} (figer les volets). " +
+  "figer {lignes, colonnes} (figer les volets) ; " +
+  "feuille {nom, contenu \"Titre1;Titre2\\nvaleur;valeur\"} (créer une NOUVELLE feuille avec un tableau complet, séparateur « ; », une ligne par \\n). " +
+  "Pour « crée un tableau », utilise feuille ; pour des valeurs différentes cellule par cellule, plusieurs actions ecrire. " +
   "Les formules sont TOUJOURS en anglais avec des VIRGULES (=COUNTIF, =SUM, =IF...) : Excel les affiche en français tout seul. " +
   "Pour construire un tableau ou une colonne calculée, combine plusieurs actions. " +
   "N'invente jamais de cellule : sélection jointe ou ligne présente dans les données. " +
@@ -129,6 +131,10 @@ export function actionValide(a) {
     case "figer":
       return Number.isInteger(a.lignes) && a.lignes >= 0 && a.lignes <= 10 &&
              Number.isInteger(a.colonnes) && a.colonnes >= 0 && a.colonnes <= 10;
+    case "feuille":
+      return !a.adresse && !a.plage && !cible && typeof a.nom === "string" &&
+             /^[\wÀ-ÿ .-]{1,30}$/u.test(a.nom) && typeof a.contenu === "string" &&
+             a.contenu.length > 0 && a.contenu.length <= 8000 && a.contenu.split("\n").length <= 100;
     default:
       return false;
   }
@@ -157,7 +163,7 @@ const SCHEMA = {
           gras: { type: "BOOLEAN" }, explication: { type: "STRING" },
           sens: { type: "STRING" }, nom: { type: "STRING" }, choix: { type: "STRING" },
           texte: { type: "STRING" }, titre: { type: "STRING" }, variante: { type: "STRING" },
-          lignes: { type: "NUMBER" }, colonnes: { type: "NUMBER" },
+          lignes: { type: "NUMBER" }, colonnes: { type: "NUMBER" }, contenu: { type: "STRING" },
         },
         required: ["type"],
       },
@@ -179,13 +185,13 @@ export function demanderEnFile(tache) {
 }
 
 // Serveurs Google saturés : on réessaie une fois, puis on passe au modèle de secours.
-export async function demander(question, ctx, cle, modele) {
+export async function demander(question, ctx, cle, modele, pieces = []) {
   const modeles = modele === SECOURS ? [modele] : [modele, SECOURS];
   let erreur;
   for (const m of modeles) {
     for (let essai = 0; essai < 2; essai++) {
       try {
-        return await appeler(m, question, ctx, cle);
+        return await appeler(m, question, ctx, cle, pieces);
       } catch (e) {
         erreur = e;
         if (e.introuvable) break; // modèle absent pour cette clé : on passe directement au secours
@@ -197,7 +203,10 @@ export async function demander(question, ctx, cle, modele) {
   throw erreur;
 }
 
-async function appeler(modele, question, ctx, cle) {
+async function appeler(modele, question, ctx, cle, pieces = []) {
+  // Pièces jointes : images en base64 (vision Gemini), les textes vont dans le contexte.
+  const parts = [{ text: `${ctx}\n\nQuestion : ${question}` },
+                 ...pieces.map((p) => ({ inlineData: { mimeType: p.mime, data: p.data } }))];
   let rep;
   try {
     rep = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modele)}:generateContent`, {
@@ -206,7 +215,7 @@ async function appeler(modele, question, ctx, cle) {
       headers: { "Content-Type": "application/json", "x-goog-api-key": cle },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: SYSTEME }] },
-        contents: [{ role: "user", parts: [{ text: `${ctx}\n\nQuestion : ${question}` }] }],
+        contents: [{ role: "user", parts }],
         generationConfig: {
           responseMimeType: "application/json",
           responseSchema: SCHEMA,
