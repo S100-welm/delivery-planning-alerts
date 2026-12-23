@@ -47,7 +47,7 @@ async function lancerAnalyse() {
     const donnees = await classeur.lire();
     fil.replaceChildren();
     if (!donnees) {
-      dire("Je ne trouve pas la feuille « Planning_Livraisons » dans ce classeur. Ouvre ton planning, ou renomme la feuille, puis relance l'analyse.", "erreur");
+      dire("La feuille active est vide — ouvre ton planning (ou n'importe quel tableau), puis relance l'analyse.", "erreur");
       return;
     }
     resultat = analyser(donnees.entetes, donnees.lignes, new Date());
@@ -543,6 +543,15 @@ async function relirePlanning() {
   return resultat;
 }
 
+// Changement de feuille : l'assistant suit — il relit le nouveau tableau et le dit.
+async function surNouvelleFeuille() {
+  const frais = await relirePlanning();
+  const nom = classeur.nomFeuille ?? "cette feuille";
+  if (!frais) return void dire(`Feuille « ${nom} » : vide ou illisible — je n'y vois rien à analyser.`);
+  if (frais.erreur) return void dire(`Feuille « ${nom} » : ${frais.erreur}`);
+  dire(`Je suis maintenant sur « ${nom} » : ${frais.kpi.total} ligne(s) lue(s). Pose ta question.`);
+}
+
 const formaterJournal = (j) => j.length ? "\nJournal de la mission :\n" + j.map((e) =>
   `Étape ${e.tour} : ` + (e.bilan.map((b) => `${b.ok ? "ok" : "ÉCHEC"} ${b.desc}`).join(" ; ") || "aucune action") +
   (e.refusees ? ` ; ${e.refusees} action(s) refusée(s) par les garde-fous` : "")).join("\n") : "";
@@ -567,7 +576,7 @@ async function mission(demande) {
   let attente = ajouter(el("p", { className: "reflexion", textContent: "En attente…" }));
   for (let tour = 1; tour <= TOURS_MAX; tour++) {
     const frais = await relirePlanning();
-    if (!frais?.kpi) { attente.remove(); return dire("Impossible de relire le planning — la feuille « Planning_Livraisons » est-elle ouverte ?", "erreur"); }
+    if (!frais?.kpi) { attente.remove(); return dire("Impossible de lire un tableau sur la feuille active — ouvre ton planning.", "erreur"); }
     let r;
     try {
       r = await demanderEnFile(() => {
@@ -767,6 +776,7 @@ function demarrer(dansExcel) {
   };
   if (dansExcel) {
     classeur.suivreSelection(majJointure);
+    classeur.suivreFeuille?.(surNouvelleFeuille); // changement de feuille → relecture du nouveau tableau
     const enAttente = localStorage.getItem("assistant.envoi"); // clic droit pendant que le volet était fermé
     if (enAttente) { localStorage.removeItem("assistant.envoi"); window.recevoirEnvoi(JSON.parse(enAttente)); }
   } else {
