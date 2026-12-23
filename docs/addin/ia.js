@@ -3,7 +3,8 @@
 import { formatDate } from "./regles.js";
 
 const SYSTEME = "Tu es l'assistant d'un exploitant transport (planning de livraisons Excel). " +
-  "Réponds en français simple et court, sans jargon, à la question posée : ne récite pas les chiffres du planning sauf si on te les demande. " +
+  "Ta « reponse » fait 1 à 3 phrases MAXIMUM — comme un collègue au téléphone, pas un rapport. " +
+  "Jamais de liste de chiffres ni de récapitulatif du planning sauf si on te le demande ; pour un « bonjour », réponds juste bonjour et propose ton aide. " +
   "Quand l'utilisateur parle de « la case », « cette cellule », « la case sélectionnée » ou d'un numéro de cellule, il désigne la sélection jointe quand elle existe. " +
   "Tu réponds TOUJOURS en JSON : {\"reponse\":\"ton texte\",\"actions\":[...],\"termine\":bool}. " +
   "« termine » = true quand la demande est entièrement traitée ; false si tu dois continuer après l'exécution — tu recevras un journal de ce qui a été fait ou refusé, avec le planning relu (5 étapes max). " +
@@ -211,7 +212,7 @@ async function appeler(modele, question, ctx, cle, pieces = []) {
   try {
     rep = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modele)}:generateContent`, {
       method: "POST",
-      signal: AbortSignal.timeout(60000), // une mission ne peut pas attendre indéfiniment
+      signal: AbortSignal.timeout(120000), // générer un tableau complet peut être long ; 2 min max
       headers: { "Content-Type": "application/json", "x-goog-api-key": cle },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: SYSTEME }] },
@@ -226,7 +227,7 @@ async function appeler(modele, question, ctx, cle, pieces = []) {
     });
   } catch (e) {
     if (e.name === "TimeoutError" || e.name === "AbortError") {
-      throw new Error("Google n'a pas répondu en 60 s — réessaie, ou vérifie internet");
+      throw new Error("Google n'a pas répondu en 2 min — réessaie, ou vérifie internet");
     }
     throw new Error("connexion impossible, vérifie internet");
   }
