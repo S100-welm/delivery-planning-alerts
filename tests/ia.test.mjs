@@ -85,6 +85,8 @@ test("demander : réponse JSON du schéma décodée, texte libre en secours", as
 test("actionValide : autorise ecrire/formule/couleur, refuse le reste", () => {
   assert.ok(actionValide({ type: "ecrire", adresse: "E30", valeur: "ok" }));
   assert.ok(actionValide({ type: "ecrire", ligne: 12, colonne: "Statut", valeur: "ok" }));
+  assert.ok(actionValide({ type: "ecrire", plage: "F31:I38", valeur: "168" })); // remplir toute une plage
+  assert.ok(!actionValide({ type: "ecrire", plage: "A1:Z400", valeur: "x" }));  // plage trop grande
   assert.ok(actionValide({ type: "formule", adresse: "G20", formule: "=NB.SI(F2:F16;\"Retard\")" }));
   assert.ok(actionValide({ type: "couleur", plage: "F2:F16", fond: "#FFC7CE" }));
   assert.ok(!actionValide({ type: "supprimer", adresse: "A1" }));

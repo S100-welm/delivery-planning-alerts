@@ -350,6 +350,7 @@ async function envoyerSelection(event) {
 // Une action couleur renvoie plusieurs snapshots (un par cellule) : on aplatit.
 async function appliquerAction(a) {
   if (a.type === "couleur") return classeur.colorerPlage(a.plage, a);
+  if (a.plage) return classeur.ecrirePlage(a.plage, a.valeur); // écrire la même valeur partout
   const adresse = a.adresse ?? classeur.adresse(a.ligne, a.colonne);
   const avant = await classeur.ecrireAdresse(adresse, a.type === "formule" ? a.formule : a.valeur);
   return { adresse, snap: avant };
@@ -357,7 +358,7 @@ async function appliquerAction(a) {
 
 // Relit ce qu'on vient d'écrire : écriture enregistrée ≠ écriture vérifiée.
 async function verifierAction(a) {
-  if (a.type === "couleur") return true;
+  if (a.type === "couleur" || a.plage) return true;
   const adresse = a.adresse ?? classeur.adresse(a.ligne, a.colonne);
   const lu = await classeur.lireAdresse(adresse);
   return String(lu.formule) === String(a.type === "formule" ? a.formule : a.valeur);
@@ -368,6 +369,7 @@ function descriptionAction(a) {
   const ou = a.adresse ?? `ligne ${a.ligne} (${a.colonne})`;
   if (a.type === "formule") return `écrire la formule ${a.formule} en ${ou}`; // formule affichée en entier
   if (a.type === "couleur") return `colorer ${a.plage}${a.fond ? ` en ${a.fond}` : ""}${a.gras ? ", en gras" : ""}`;
+  if (a.plage) return `écrire « ${a.valeur} » dans ${a.plage}`;
   return `écrire « ${a.valeur} » en ${ou}`;
 }
 
@@ -535,9 +537,9 @@ async function repondre(question) {
   dire(question, "moi");
   if (selectionLibre) dire(`↳ avec la sélection ${selectionLibre.adresse}`, "dim");
   const guidee = reponseGuidee(question);
-  if (carteCouleurSiBesoin(question) || carteEcritureSiBesoin(question)) return;
   if (resultat?.kpi && repondreStyle(question.toLowerCase())) return;
   if (!reglages.cle) {
+    if (carteCouleurSiBesoin(question) || carteEcritureSiBesoin(question)) return;
     if (guidee) return void dire(guidee);
     const p = dire("Pour répondre aux questions libres, active l'IA dans les réglages. Sans IA, essaie les suggestions ci-dessous.");
     return void p.append(" ", el("button", { type: "button", className: "lien", textContent: "Ouvrir les réglages", onclick: ouvrirReglages }));
