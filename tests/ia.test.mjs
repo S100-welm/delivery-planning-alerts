@@ -1,7 +1,7 @@
 // Test de la reprise sur surcharge Gemini (fetch simulé) : node --test tests/
 import test from "node:test";
 import assert from "node:assert/strict";
-import { demander, demanderEnFile, extraireActions, actionValide, validerActions, taillePlage } from "../docs/addin/ia.js";
+import { demander, demanderEnFile, extraireActions, actionValide, validerActions, taillePlage, raisonsRefus } from "../docs/addin/ia.js";
 
 const reponse = (status, texte) => ({
   status, ok: status === 200,
@@ -143,4 +143,12 @@ test("actionValide : nouveaux types (tri, tableau, validation, commentaire, grap
   assert.ok(actionValide({ type: "feuille", nom: "Stats", contenu: "Transporteur;Retards\nGEODIS;3" }));
   assert.ok(!actionValide({ type: "feuille", nom: "Stats" }));                    // contenu obligatoire
   assert.ok(!actionValide({ type: "feuille", nom: "A".repeat(31), contenu: "x" })); // nom trop long
+  // contenu en tableau de lignes : normalisé en chaîne « ; » + « \n »
+  const t = { type: "feuille", nom: "Stats", contenu: [["Transporteur", "Retards"], ["GEODIS", 3]] };
+  assert.ok(actionValide(t));
+  assert.strictEqual(t.contenu, "Transporteur;Retards\nGEODIS;3");
+  // la raison du refus est enregistrée pour l'utilisateur
+  const mauvais = { type: "feuille", nom: "Stats" };
+  actionValide(mauvais);
+  assert.ok(raisonsRefus.get(mauvais)?.includes("contenu"));
 });

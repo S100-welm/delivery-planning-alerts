@@ -100,49 +100,67 @@ export function taillePlage(plage) {
   return (num(q[0]) - num(p[0]) + 1) * (q[1] - p[1] + 1);
 }
 
+// Pourquoi la dernière action a été refusée — affiché à l'utilisateur.
+export const raisonsRefus = new Map();
+const refuse = (a, r) => { raisonsRefus.set(a, r); return false; };
+
 export function actionValide(a) {
   if (!a || typeof a !== "object") return false;
-  if (a.adresse && a.plage) return false;                  // une seule cible à la fois
-  if (a.plage !== undefined && !plageOk(a.plage)) return false;
-  if (a.adresse !== undefined && !CELLULE.test(a.adresse)) return false; // « F31:I38 » passe par « plage »
+  if (a.adresse && a.plage) return refuse(a, "adresse et plage à la fois");
+  if (a.plage !== undefined && !plageOk(a.plage)) return refuse(a, `plage « ${a.plage} » illisible ou > ${MAX_CELLULES} cellules`);
+  if (a.adresse !== undefined && !CELLULE.test(a.adresse)) return refuse(a, `adresse « ${a.adresse} » invalide (une plage passe par « plage »)`);
   const cible = a.adresse || (Number.isInteger(a.ligne) && a.ligne >= 2 && typeof a.colonne === "string" && a.colonne.length <= 50);
   switch (a.type) {
     case "ecrire":
-      return (cible || a.plage) && a.valeur !== undefined && String(a.valeur).length <= 500 &&
-             !commeFormule(String(a.valeur));              // une formule passe par « formule », pas « ecrire »
+      if (commeFormule(String(a.valeur ?? ""))) return refuse(a, "valeur qui ressemble à une formule (utilise « formule »)");
+      return Boolean((cible || a.plage) && a.valeur !== undefined && String(a.valeur).length <= 500) ||
+             refuse(a, "cible ou valeur manquante (500 caractères max)");
     case "formule":
-      return cible && typeof a.formule === "string" && a.formule.startsWith("=") &&
-             a.formule.length <= 1000 && !FONCTIONS_INTERDITES.test(a.formule);
+      if (!cible) return refuse(a, "cible manquante — une seule cellule");
+      if (typeof a.formule !== "string" || !a.formule.startsWith("=")) return refuse(a, "formule absente ou sans « = »");
+      if (FONCTIONS_INTERDITES.test(a.formule)) return refuse(a, "fonction interdite (WEBSERVICE, HYPERLINK, réf. externe…)");
+      return a.formule.length <= 1000 || refuse(a, "formule > 1000 caractères");
     case "couleur":
-      return Boolean(a.plage) && !cible &&
-             (!a.fond || COULEUR.test(a.fond)) && (!a.encre || COULEUR.test(a.encre)) &&
-             (a.fond || a.encre || a.gras !== undefined);
+      if (!a.plage || cible) return refuse(a, "couleur demande une « plage », pas une cellule");
+      if (a.fond && !COULEUR.test(a.fond)) return refuse(a, `fond « ${a.fond} » : code #RRVVBB attendu`);
+      if (a.encre && !COULEUR.test(a.encre)) return refuse(a, `encre « ${a.encre} » : code #RRVVBB attendu`);
+      return Boolean(a.fond || a.encre || a.gras !== undefined) || refuse(a, "rien à colorer : fond, encre ou gras requis");
     case "tri":
-      return Boolean(a.plage) && !cible && typeof a.colonne === "string" &&
-             (!a.sens || /^(croissant|decroissant|décroissant|asc|desc)$/i.test(a.sens));
+      return Boolean(a.plage && !cible && typeof a.colonne === "string" &&
+             (!a.sens || /^(croissant|decroissant|décroissant|asc|desc)$/i.test(a.sens))) ||
+             refuse(a, "tri : plage + colonne requis, sens croissant/decroissant");
     case "tableau":
-      return Boolean(a.plage) && !cible;
+      return Boolean(a.plage && !cible) || refuse(a, "tableau : « plage » requise");
     case "validation":
-      return Boolean(a.plage) && !cible && typeof a.choix === "string" && a.choix.length > 0 && a.choix.length <= 500;
+      return Boolean(a.plage && !cible && typeof a.choix === "string" && a.choix.length > 0 && a.choix.length <= 500) ||
+             refuse(a, "validation : plage + choix « a;b;c » requis");
     case "filtre":
-      return Boolean(a.plage) && !cible && typeof a.colonne === "string" && typeof a.choix === "string" && a.choix.length <= 500;
+      return Boolean(a.plage && !cible && typeof a.colonne === "string" && typeof a.choix === "string" && a.choix.length <= 500) ||
+             refuse(a, "filtre : plage + colonne + choix requis");
     case "commentaire":
-      return cible && typeof a.texte === "string" && a.texte.length > 0 && a.texte.length <= 1000;
+      return Boolean(cible && typeof a.texte === "string" && a.texte.length > 0 && a.texte.length <= 1000) ||
+             refuse(a, "commentaire : cellule + texte requis");
     case "graphique":
-      return Boolean(a.plage) && !cible && (!a.variante || /^(colonnes|barres|lignes|secteurs)$/i.test(a.variante));
+      return Boolean(a.plage && !cible && (!a.variante || /^(colonnes|barres|lignes|secteurs)$/i.test(a.variante))) ||
+             refuse(a, "graphique : plage requise, variante colonnes|barres|lignes|secteurs");
     case "figer":
-      return Number.isInteger(a.lignes) && a.lignes >= 0 && a.lignes <= 10 &&
-             Number.isInteger(a.colonnes) && a.colonnes >= 0 && a.colonnes <= 10;
+      return (Number.isInteger(a.lignes) && a.lignes >= 0 && a.lignes <= 10 &&
+             Number.isInteger(a.colonnes) && a.colonnes >= 0 && a.colonnes <= 10) ||
+             refuse(a, "figer : lignes et colonnes entiers 0-10");
     case "feuille":
-      return !a.adresse && !a.plage && !cible && typeof a.nom === "string" &&
-             /^[\wÀ-ÿ .-]{1,30}$/u.test(a.nom) && typeof a.contenu === "string" &&
-             a.contenu.length > 0 && a.contenu.length <= 8000 && a.contenu.split("\n").length <= 100;
+      // contenu accepté en chaîne « T;T\nv;v » ou en tableau de lignes.
+      if (a.adresse || a.plage || cible) return refuse(a, "feuille : pas de cible, juste nom + contenu");
+      if (typeof a.nom !== "string" || !/^[\wÀ-ÿ .-]{1,30}$/u.test(a.nom)) return refuse(a, `nom de feuille « ${a.nom} » invalide (lettres, ≤ 30)`);
+      if (Array.isArray(a.contenu)) a.contenu = a.contenu.map((r) => (Array.isArray(r) ? r.join(";") : String(r))).join("\n");
+      if (typeof a.contenu !== "string" || !a.contenu.length) return refuse(a, "contenu manquant : chaîne « T;T\\nv;v » ou tableau de lignes");
+      return (a.contenu.length <= 8000 && a.contenu.split("\n").length <= 100) ||
+             refuse(a, "contenu trop gros (≤ 8000 caractères, ≤ 100 lignes)");
     default:
-      return false;
+      return refuse(a, `type « ${a.type} » inconnu`);
   }
 }
 
-export const validerActions = (actions) => ({
+export const validerActions = (actions) => (raisonsRefus.clear(), {
   valides: actions.filter(actionValide),
   refusees: actions.filter((a) => !actionValide(a)),
 });

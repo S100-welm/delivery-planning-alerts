@@ -3,7 +3,7 @@
 import { analyser, formatDate, messageClient, prochainId } from "./regles.js";
 import { ClasseurDemo } from "./classeur-demo.js";
 import { ClasseurExcel } from "./classeur-excel.js";
-import { contexte, demander, demanderEnFile, validerActions, reglages } from "./ia.js";
+import { contexte, demander, demanderEnFile, validerActions, raisonsRefus, reglages } from "./ia.js";
 
 const PAUSE_MS = 450;          // laisse le temps de voir la cellule changer
 const CARTES_VISIBLES = 3;     // les autres points restent repliés (non intrusif)
@@ -579,7 +579,7 @@ async function mission(demande) {
       attente.remove(); // sinon « Réflexion… » reste affiché pour toujours en cas d'erreur
     }
     const { valides, refusees } = validerActions(r.actions);
-    if (refusees.length) dire(`${refusees.length} action(s) proposée(s) par l'IA refusée(s) (${[...new Set(refusees.map((a) => a?.type ?? "?"))].join(", ")}) : non autorisée(s) ou invalide(s).`);
+    if (refusees.length) refusees.forEach((a) => dire(`Action « ${a?.type ?? "?"} » refusée : ${raisonsRefus.get(a) ?? "invalide"}.`));
     if (!valides.length && !refusees.length) return finir(r.reponse, pile, demande);
     // Le texte de l'IA s'affiche à chaque étape — elle dit ce qu'elle fait, pas seulement à la fin.
     if (r.reponse) dire(r.reponse);
