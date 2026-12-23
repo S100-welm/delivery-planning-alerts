@@ -202,6 +202,7 @@ async function appeler(modele, question, ctx, cle) {
   try {
     rep = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modele)}:generateContent`, {
       method: "POST",
+      signal: AbortSignal.timeout(60000), // une mission ne peut pas attendre indéfiniment
       headers: { "Content-Type": "application/json", "x-goog-api-key": cle },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: SYSTEME }] },
@@ -214,7 +215,10 @@ async function appeler(modele, question, ctx, cle) {
         },
       }),
     });
-  } catch {
+  } catch (e) {
+    if (e.name === "TimeoutError" || e.name === "AbortError") {
+      throw new Error("Google n'a pas répondu en 60 s — réessaie, ou vérifie internet");
+    }
     throw new Error("connexion impossible, vérifie internet");
   }
   const data = await rep.json().catch(() => null);
@@ -222,7 +226,11 @@ async function appeler(modele, question, ctx, cle) {
     throw Object.assign(new Error("les serveurs de Google sont saturés, réessaie dans une minute"), { surcharge: true });
   }
   if (rep.status === 404) throw Object.assign(new Error(`modèle « ${modele} » introuvable, change-le dans les réglages`), { introuvable: true });
-  if (!rep.ok) throw new Error(rep.status === 400 || rep.status === 403 ? "clé refusée par Google" : data?.error?.message ?? `erreur ${rep.status}`);
+  if (!rep.ok) {
+    throw new Error(rep.status === 400 || rep.status === 403
+      ? `clé ou requête refusée par Google${data?.error?.message ? ` (${data.error.message})` : ""}`
+      : data?.error?.message ?? `erreur ${rep.status}`);
+  }
   const texte = data?.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("").trim();
   if (!texte) throw new Error("réponse vide");
   try {

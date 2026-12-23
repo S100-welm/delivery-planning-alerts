@@ -527,11 +527,15 @@ async function mission(demande) {
   for (let tour = 1; tour <= TOURS_MAX; tour++) {
     const frais = await relirePlanning();
     if (!frais?.kpi) { attente.remove(); return dire("Impossible de relire le planning — la feuille « Planning_Livraisons » est-elle ouverte ?", "erreur"); }
-    const r = await demanderEnFile(() => {
-      attente.textContent = `Réflexion… (étape ${tour}/${TOURS_MAX})`;
-      return demander(demande, contexte(frais, classeur) + ctxSelection() + memoire() + formaterJournal(journal), reglages.cle, reglages.modele);
-    });
-    attente.remove();
+    let r;
+    try {
+      r = await demanderEnFile(() => {
+        attente.textContent = `Réflexion… (étape ${tour}/${TOURS_MAX})`;
+        return demander(demande, contexte(frais, classeur) + ctxSelection() + memoire() + formaterJournal(journal), reglages.cle, reglages.modele);
+      });
+    } finally {
+      attente.remove(); // sinon « Réflexion… » reste affiché pour toujours en cas d'erreur
+    }
     const { valides, refusees } = validerActions(r.actions);
     if (refusees.length) dire(`${refusees.length} action(s) proposée(s) par l'IA refusée(s) : non autorisée(s) ou invalide(s).`);
     if (!valides.length && !refusees.length) return finir(r.reponse, pile, demande);
