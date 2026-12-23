@@ -3,7 +3,7 @@
 import { analyser, formatDate, messageClient, prochainId } from "./regles.js";
 import { ClasseurDemo } from "./classeur-demo.js";
 import { ClasseurExcel } from "./classeur-excel.js";
-import { contexte, demander, demanderEnFile, validerActions, raisonsRefus, reglages } from "./ia.js";
+import { contexte, contexteBrut, demander, demanderEnFile, validerActions, raisonsRefus, reglages } from "./ia.js";
 
 const PAUSE_MS = 450;          // laisse le temps de voir la cellule changer
 const CARTES_VISIBLES = 3;     // les autres points restent repliés (non intrusif)
@@ -537,9 +537,12 @@ let autonome = false;                 // désactivé par défaut : rien sans con
 const historique = [];                // mémoire courte : derniers échanges
 
 // Relit le planning sans rien corriger : l'IA raisonne sur l'état réel, pas sur un souvenir.
+let brut = null; // dernier tableau lu, même si ce n'est pas un planning
+
 async function relirePlanning() {
   const d = await classeur.lire().catch(() => null);
-  if (d) resultat = analyser(d.entetes, d.lignes, new Date());
+  brut = d;
+  try { resultat = d ? analyser(d.entetes, d.lignes, new Date()) : null; } catch { resultat = null; }
   return resultat;
 }
 
@@ -548,7 +551,7 @@ async function surNouvelleFeuille() {
   const frais = await relirePlanning();
   const nom = classeur.nomFeuille ?? "cette feuille";
   if (!frais) return void dire(`Feuille « ${nom} » : vide ou illisible — je n'y vois rien à analyser.`);
-  if (frais.erreur) return void dire(`Feuille « ${nom} » : ${frais.erreur}`);
+  if (frais.erreur) return void dire(`Feuille « ${nom} » : tableau de ${brut?.lignes?.length ?? 0} ligne(s) lu — pas un planning de livraisons, mais je peux quand même y répondre et écrire dedans.`);
   dire(`Je suis maintenant sur « ${nom} » : ${frais.kpi.total} ligne(s) lue(s). Pose ta question.`);
 }
 
@@ -576,12 +579,13 @@ async function mission(demande) {
   let attente = ajouter(el("p", { className: "reflexion", textContent: "En attente…" }));
   for (let tour = 1; tour <= TOURS_MAX; tour++) {
     const frais = await relirePlanning();
-    if (!frais?.kpi) { attente.remove(); return dire("Impossible de lire un tableau sur la feuille active — ouvre ton planning.", "erreur"); }
+    const ctxBase = frais?.kpi ? contexte(frais, classeur) : (brut?.entetes?.length ? contexteBrut(brut, classeur) : null);
+    if (!ctxBase) { attente.remove(); return dire("Impossible de lire un tableau sur la feuille active — ouvre ton planning.", "erreur"); }
     let r;
     try {
       r = await demanderEnFile(() => {
         attente.textContent = `Réflexion… (étape ${tour}/${TOURS_MAX})`;
-        return demander(demande, contexte(frais, classeur) + ctxSelection() + memoire() + ctxFichiers + formaterJournal(journal),
+        return demander(demande, ctxBase + ctxSelection() + memoire() + ctxFichiers + formaterJournal(journal),
                         reglages.cle, reglages.modele, tour === 1 ? attachees.filter((p) => p.mime) : [], reglages.vitesse);
       });
     } finally {

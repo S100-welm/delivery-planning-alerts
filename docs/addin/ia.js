@@ -64,6 +64,14 @@ export function contexte(resultat, classeur) {
   ].join("\n");
 }
 
+// Contexte pour un tableau quelconque (paramètres, dashboard…) : pas de KPI, juste les données.
+export function contexteBrut(d, classeur) {
+  const colonnes = (d.entetes ?? []).map((e, i) => `${classeur.lettreCol(i)}=${e}`).join(" ; ");
+  const lignes = (d.lignes ?? []).slice(0, MAX_LIGNES).map((r, i) => `${i + 2} : ${r.map((v) => v ?? "").join(" ; ")}`);
+  return ["La feuille active contient un tableau qui n'est pas un planning de livraisons.",
+          `Colonnes (lettre=nom) : ${colonnes}.`, "Lignes (n° ; valeurs) :", ...lignes].join("\n");
+}
+
 // Sépare le texte de la réponse du bloc d'actions (filet de secours si le modèle
 // renvoie du texte libre au lieu du JSON demandé). La validation fine est faite
 // par actionValide plus bas.
