@@ -38,9 +38,11 @@ const SECOURS = "gemini-3.5-flash-lite"; // plus léger, souvent libre quand le 
 export const reglages = {
   get cle() { return localStorage.getItem("assistant.cle") ?? ""; },
   get modele() { return localStorage.getItem("assistant.modele") || MODELE_DEFAUT; },
-  enregistrer(cle, modele) {
+  get vitesse() { return localStorage.getItem("assistant.vitesse") || "rapide"; }, // « rapide » (LOW) ou « precis » (MEDIUM)
+  enregistrer(cle, modele, vitesse) {
     if (cle) localStorage.setItem("assistant.cle", cle.trim()); else localStorage.removeItem("assistant.cle");
     if (modele) localStorage.setItem("assistant.modele", modele.trim()); else localStorage.removeItem("assistant.modele");
+    if (vitesse === "precis") localStorage.setItem("assistant.vitesse", "precis"); else localStorage.removeItem("assistant.vitesse");
   },
 };
 
@@ -205,13 +207,13 @@ export function demanderEnFile(tache) {
 }
 
 // Serveurs Google saturés : on réessaie une fois, puis on passe au modèle de secours.
-export async function demander(question, ctx, cle, modele, pieces = []) {
+export async function demander(question, ctx, cle, modele, pieces = [], niveau = "precis") {
   const modeles = modele === SECOURS ? [modele] : [modele, SECOURS];
   let erreur;
   for (const m of modeles) {
     for (let essai = 0; essai < 2; essai++) {
       try {
-        return await appeler(m, question, ctx, cle, pieces);
+        return await appeler(m, question, ctx, cle, pieces, niveau);
       } catch (e) {
         erreur = e;
         if (e.introuvable) break; // modèle absent pour cette clé : on passe directement au secours
@@ -223,7 +225,7 @@ export async function demander(question, ctx, cle, modele, pieces = []) {
   throw erreur;
 }
 
-async function appeler(modele, question, ctx, cle, pieces = []) {
+async function appeler(modele, question, ctx, cle, pieces = [], niveau = "precis") {
   // Pièces jointes : images en base64 (vision Gemini), les textes vont dans le contexte.
   const parts = [{ text: `${ctx}\n\nQuestion : ${question}` },
                  ...pieces.map((p) => ({ inlineData: { mimeType: p.mime, data: p.data } }))];
@@ -239,8 +241,8 @@ async function appeler(modele, question, ctx, cle, pieces = []) {
         generationConfig: {
           responseMimeType: "application/json",
           responseSchema: SCHEMA,
-          // MEDIUM : un peu plus lent que LOW, mais raisonne mieux pour les missions agent.
-          ...(modele.startsWith("gemini-3") ? { thinkingConfig: { thinkingLevel: "MEDIUM" } } : {}),
+          // LOW = rapide, MEDIUM = mieux mais +10-30 s. Choix « Rapide/Précis » dans les réglages.
+          ...(modele.startsWith("gemini-3") ? { thinkingConfig: { thinkingLevel: niveau === "precis" ? "MEDIUM" : "LOW" } } : {}),
         },
       }),
     });

@@ -573,7 +573,7 @@ async function mission(demande) {
       r = await demanderEnFile(() => {
         attente.textContent = `Réflexion… (étape ${tour}/${TOURS_MAX})`;
         return demander(demande, contexte(frais, classeur) + ctxSelection() + memoire() + ctxFichiers + formaterJournal(journal),
-                        reglages.cle, reglages.modele, tour === 1 ? attachees.filter((p) => p.mime) : []);
+                        reglages.cle, reglages.modele, tour === 1 ? attachees.filter((p) => p.mime) : [], reglages.vitesse);
       });
     } finally {
       attente.remove(); // sinon « Réflexion… » reste affiché pour toujours en cas d'erreur
@@ -752,7 +752,7 @@ function ouvrirReglages() {
   const f = $("#reglages");
   f.hidden = !f.hidden;
   $("#btn-reglages").setAttribute("aria-expanded", String(!f.hidden));
-  if (!f.hidden) { $("#cle").value = reglages.cle; $("#modele").value = localStorage.getItem("assistant.modele") ?? ""; $("#cle").focus(); }
+  if (!f.hidden) { $("#cle").value = reglages.cle; $("#modele").value = localStorage.getItem("assistant.modele") ?? ""; $("#vitesse").value = reglages.vitesse; $("#cle").focus(); }
 }
 
 function demarrer(dansExcel) {
@@ -782,8 +782,8 @@ function demarrer(dansExcel) {
     majBoutonTheme();
   };
   majBoutonTheme();
-  $("#reglages").onsubmit = (e) => { e.preventDefault(); reglages.enregistrer($("#cle").value, $("#modele").value); majEtatIA(); ouvrirReglages(); };
-  $("#btn-oublier").onclick = () => { reglages.enregistrer("", ""); majEtatIA(); ouvrirReglages(); };
+  $("#reglages").onsubmit = (e) => { e.preventDefault(); reglages.enregistrer($("#cle").value, $("#modele").value, $("#vitesse").value); majEtatIA(); ouvrirReglages(); };
+  $("#btn-oublier").onclick = () => { reglages.enregistrer("", "", ""); majEtatIA(); ouvrirReglages(); };
   $("#btn-plus").onclick = () => ($("#menu-actions").hidden ? montrerMenu(ACTIONS) : fermeMenu());
   $("#btn-pj").onclick = () => $("#pj").click();
   $("#pj").onchange = async (e) => { for (const f of e.target.files) await joindreFichier(f); e.target.value = ""; };
