@@ -52,10 +52,19 @@ export class ClasseurDemo {
     this.extras = new Map(); // cellules écrites en dessous du tableau
     this.styles = new Map(); // couleurs posées par l'assistant : cle → {fond, encre, gras}
     this.selection = null;
+    this.nomFeuille = "Planning (démo)";
+    this.cible = this.nomFeuille;
     this.rendre();
   }
 
   async lire() {
+    // Même forme que ClasseurExcel : textes affichés + vrais n° de lignes (en-têtes = ligne 1).
+    this.t = {
+      feuille: this.nomFeuille, autres: [],
+      lettres: ENTETES.map((_, i) => lettre(i)),
+      textes: [ENTETES, ...this.lignes.map((r) => r.map((v, j) => String(afficher(v, ENTETES[j]))))],
+      ligneTitres: 1,
+    };
     return { entetes: [...ENTETES], lignes: this.lignes.map((l) => [...l]) };
   }
 
@@ -75,9 +84,13 @@ export class ClasseurDemo {
     return i < 0 ? null : lettre(i) + ligne;
   }
 
+  // Renvoie {adresse, snap} comme ClasseurExcel : corrections annulables aussi en démo.
   async ecrire(ligne, col, valeur) {
-    this.lignes[ligne - 2][ENTETES.indexOf(col)] = valeur;
+    const adresse = this.adresse(ligne, col);
+    const avant = await this.lireAdresse(adresse);
+    this._ecrireCellule(adresse, valeur);
     this.rendre();
+    return { adresse, snap: avant };
   }
 
   async marquer(ligne, col, etat) {
@@ -93,13 +106,18 @@ export class ClasseurDemo {
     this.el.querySelector(`[data-cellule="${this.selection}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
   }
 
-  async lireAdresse(adresse) {
+  // ligne -1 = en-têtes, ligne >= length = en dessous du tableau → extras dans les deux cas.
+  _index(adresse) {
     const j = adresse.charCodeAt(0) - 65;
-    const ligne = parseInt(adresse.slice(1), 10) - 2;
+    const i = parseInt(adresse.slice(1), 10) - 2;
+    return { j, dans: i >= 0 && i < this.lignes.length ? i : -1 };
+  }
+
+  async lireAdresse(adresse) {
+    const { j, dans } = this._index(adresse);
     const s = this.styles.get(adresse) ?? {};
-    return { adresse, formule: ligne < this.lignes.length ? this.lignes[ligne][j] : this.extras.get(adresse),
-             valeur: ligne < this.lignes.length ? this.lignes[ligne][j] : this.extras.get(adresse),
-             erreur: false, fond: s.fond, encre: s.encre, gras: s.gras };
+    const v = dans >= 0 ? this.lignes[dans][j] : (dans === -1 && parseInt(adresse.slice(1), 10) === 1 ? ENTETES[j] : this.extras.get(adresse));
+    return { adresse, formule: v, valeur: v, erreur: false, fond: s.fond, encre: s.encre, gras: s.gras };
   }
 
   async ecrireAdresse(adresse, valeur) {
@@ -111,12 +129,9 @@ export class ClasseurDemo {
   }
 
   async restaurerAdresse(adresse, snap) {
-    const j = adresse.charCodeAt(0) - 65;
-    const ligne = parseInt(adresse.slice(1), 10) - 2;
-    if ("formule" in snap) {
-      if (ligne < this.lignes.length) this.lignes[ligne][j] = snap.formule ?? "";
-      else this.extras.set(adresse, snap.formule ?? "");
-    }
+    const { j, dans } = this._index(adresse);
+    if ("formule" in snap && dans >= 0) this.lignes[dans][j] = snap.formule ?? "";
+    else if ("formule" in snap) this.extras.set(adresse, snap.formule ?? "");
     this.styles.set(adresse, { fond: snap.fond, encre: snap.encre, gras: snap.gras });
     this.rendre();
   }
@@ -132,10 +147,9 @@ export class ClasseurDemo {
   }
 
   _ecrireCellule(adresse, valeur) {
-    const j = adresse.charCodeAt(0) - 65;
-    const ligne = parseInt(adresse.slice(1), 10) - 2;
-    if (ligne < this.lignes.length) this.lignes[ligne][j] = valeur;
-    else this.extras.set(adresse, valeur);
+    const { j, dans } = this._index(adresse);
+    if (dans >= 0) this.lignes[dans][j] = valeur;
+    else this.extras.set(adresse, valeur); // ligne 1 (en-têtes) et hors tableau compris
   }
 
   // Colore une plage (« F2:F16 ») ; renvoie un snapshot par cellule pour « Tout annuler ».
@@ -159,21 +173,23 @@ export class ClasseurDemo {
     return faits;
   }
 
-  // ----- Actions sans retour en arrière : en démo, seuls tri/filtre/commentaire ont un effet visible -----
+  // ----- Actions : en démo, tri/filtre/commentaire/feuille ont un vrai effet annulable -----
   async trier(plage, cleColonne, decroissant) {
+    const avant = this.lignes.map((r) => [...r]); // annulable : restauration de l'ordre
     const col = this._plageAdresses(plage)[0].charCodeAt(0) - 65 + cleColonne;
     const sens = decroissant ? -1 : 1;
     this.lignes.sort((a, b) => (typeof a[col] === "number" && typeof b[col] === "number"
       ? (a[col] - b[col]) * sens : String(a[col]).localeCompare(String(b[col]), "fr") * sens));
     this.rendre();
-    return [];
+    return { defaire: async () => { this.lignes = avant; this.rendre(); } };
   }
 
   async filtrer(plage, cleColonne, valeurs) {
+    const avant = this.filtre;
     const col = this._plageAdresses(plage)[0].charCodeAt(0) - 65 + cleColonne;
     this.filtre = { col, garder: new Set(valeurs.map((v) => String(v).trim())) };
     this.rendre();
-    return [];
+    return { defaire: async () => { this.filtre = avant; this.rendre(); } };
   }
 
   async commenter(adresse, texte) {
@@ -181,25 +197,27 @@ export class ClasseurDemo {
     this.commentaires = this.commentaires ?? new Map();
     this.commentaires.set(adresse, texte);
     this.rendre();
-    return [];
+    return { defaire: async () => { this.marques.delete(adresse); this.commentaires.delete(adresse); this.rendre(); } };
   }
 
-  async tableau() { return []; }
-  async validerListe() { return []; }
-  async figer() { return []; }
+  async tableau() { throw new Error("les vrais tableaux Excel ne sont pas simulables en démo"); }
+  async validerListe() { throw new Error("les listes déroulantes ne sont pas simulables en démo"); }
+  async figer() { throw new Error("figer les volets n'est pas simulable en démo"); }
   async grapher() { throw new Error("les graphiques ne sont pas disponibles dans la démo"); }
 
   // En démo pas de vraie feuille : le tableau est écrit sous le planning, visible.
   async creerFeuille(nom, contenu) {
     const lignes = contenu.split("\n").map((l) => l.split(";"));
     const base = this.lignes.length + 3;
+    const ecrites = [];
     lignes.forEach((r, i) => r.forEach((v, j) => {
       const cle = lettre(j) + (base + i);
       this.extras.set(cle, v);
       if (i === 0) this.styles.set(cle, { gras: true });
+      ecrites.push(cle);
     }));
     this.rendre();
-    return [];
+    return { defaire: async () => { ecrites.forEach((k) => { this.extras.delete(k); this.styles.delete(k); }); this.rendre(); } };
   }
 
   async lireSelection() {

@@ -84,9 +84,9 @@ test("demander : réponse JSON du schéma décodée, texte libre en secours", as
 
 test("actionValide : autorise ecrire/formule/couleur, refuse le reste", () => {
   assert.ok(actionValide({ type: "ecrire", adresse: "E30", valeur: "ok" }));
-  assert.ok(actionValide({ type: "ecrire", ligne: 12, colonne: "Statut", valeur: "ok" }));
+  assert.ok(!actionValide({ type: "ecrire", ligne: 12, colonne: "Statut", valeur: "ok" })); // ligne+colonne supprimé : adresse « E30 » seulement
   assert.ok(actionValide({ type: "ecrire", plage: "F31:I38", valeur: "168" })); // remplir toute une plage
-  assert.ok(!actionValide({ type: "ecrire", plage: "A1:Z400", valeur: "x" }));  // plage trop grande
+  assert.ok(!actionValide({ type: "ecrire", plage: "A1:Z400", valeur: "x" }));  // plage trop grande pour écrire
   assert.ok(actionValide({ type: "formule", adresse: "G20", formule: "=NB.SI(F2:F16;\"Retard\")" }));
   assert.ok(actionValide({ type: "couleur", plage: "F2:F16", fond: "#FFC7CE" }));
   assert.ok(!actionValide({ type: "supprimer", adresse: "A1" }));
@@ -94,6 +94,7 @@ test("actionValide : autorise ecrire/formule/couleur, refuse le reste", () => {
   assert.ok(!actionValide({ type: "formule", adresse: "A1", formule: "=WEBSERVICE(\"http://x\")" }));
   assert.ok(!actionValide({ type: "formule", adresse: "A1", formule: "=HYPERLINK(\"http://x\")" }));
   assert.ok(!actionValide({ type: "formule", adresse: "A1", formule: "=[Classeur2.xlsx]Feuil1!A1" }));
+  assert.ok(actionValide({ type: "formule", adresse: "A1", formule: "=SUM(Tableau1[Montant])" })); // réf. structurée autorisée
   assert.ok(!actionValide({ type: "couleur", plage: "A1:Z400" })); // > 200 cellules
   assert.ok(!actionValide({ type: "couleur", plage: "F2:F16", fond: "rouge" })); // couleur non-hexa
 });
@@ -106,11 +107,12 @@ test("taillePlage : compte les cellules d'une plage", () => {
 });
 
 test("contournements des garde-fous : tous refusés", () => {
-  // formule cachée dans ecrire (le setter écrit dans .formulas)
+  // formule cachée dans ecrire : « = » est refusé (il faut passer par « formule »)
   assert.ok(!actionValide({ type: "ecrire", adresse: "A2", valeur: "=WEBSERVICE(\"http://x\")" }));
   assert.ok(!actionValide({ type: "ecrire", adresse: "A2", valeur: "=A1+1" }));
-  assert.ok(!actionValide({ type: "ecrire", adresse: "A2", valeur: "@somme" }));
-  // …mais un nombre négatif ou décimal reste une valeur normale
+  // …mais le texte qui commence par +, - ou @ reste du texte (écrit via .values, jamais .formulas)
+  assert.ok(actionValide({ type: "ecrire", adresse: "A2", valeur: "+33 6 12 34 56 78" }));
+  assert.ok(actionValide({ type: "ecrire", adresse: "A2", valeur: "- à rappeler" }));
   assert.ok(actionValide({ type: "ecrire", adresse: "A2", valeur: "-168" }));
   assert.ok(actionValide({ type: "ecrire", adresse: "A2", valeur: "3,5" }));
   // adresse + plage : deux cibles = refus
@@ -151,4 +153,9 @@ test("actionValide : nouveaux types (tri, tableau, validation, commentaire, grap
   const mauvais = { type: "feuille", nom: "Stats" };
   actionValide(mauvais);
   assert.ok(raisonsRefus.get(mauvais)?.includes("contenu"));
+  // le contenu de « feuille » subit le même filtre que les formules
+  const piege = { type: "feuille", nom: "Stats", contenu: "=WEBSERVICE(http://x);ok" };
+  assert.ok(!actionValide(piege));
+  // tri sur une grosse plage : la limite de 200 cellules ne s'applique pas aux structures
+  assert.ok(actionValide({ type: "tri", plage: "A1:Z5000", colonne: "Statut" }));
 });

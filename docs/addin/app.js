@@ -3,7 +3,7 @@
 import { analyser, formatDate, messageClient, prochainId } from "./regles.js";
 import { ClasseurDemo } from "./classeur-demo.js";
 import { ClasseurExcel } from "./classeur-excel.js";
-import { contexte, contexteBrut, demander, demanderEnFile, validerActions, raisonsRefus, reglages } from "./ia.js";
+import { contexte, demander, demanderEnFile, validerActions, raisonsRefus, reglages } from "./ia.js";
 
 const PAUSE_MS = 450;          // laisse le temps de voir la cellule changer
 const CARTES_VISIBLES = 3;     // les autres points restent repliés (non intrusif)
@@ -58,7 +58,13 @@ async function lancerAnalyse() {
       cartes.length ? el("strong", { textContent: `${cartes.length} point${cartes.length > 1 ? "s" : ""}` }) : "Rien d'urgent",
       cartes.length ? (cartes.length > 1 ? " attendent ta décision." : " attend ta décision.") : " à signaler.");
     ajouter(resume);
-    await corrigerEnDirect(resultat.corrections);
+    // Les corrections ne partent plus toutes seules : carte de confirmation d'abord,
+    // puis « Annuler » possible (snapshots par cellule), comme toute autre modification.
+    if (resultat.corrections.length) {
+      if (await confirmerCorrections(resultat.corrections)) await corrigerEnDirect(resultat.corrections);
+    } else {
+      await corrigerEnDirect([]);
+    }
     if (resultat.problemes.length) dire("Voici ce qui demande ton attention, du plus urgent au moins urgent :");
     afficherCartes(resultat.problemes);
   } catch (e) {
@@ -68,6 +74,25 @@ async function lancerAnalyse() {
     enCours = false;
     $("#btn-analyser").disabled = false;
   }
+}
+
+// Carte de confirmation des corrections auto : liste réelle cellule par cellule.
+function confirmerCorrections(corrections) {
+  const lignes = corrections.slice(0, 8).map((c) =>
+    `${classeur.adresse(c.ligne, c.col) ?? `ligne ${c.ligne}`} : « ${c.avant} » → « ${c.apres} »`);
+  const c = carte({ ton: "question", titre: `${corrections.length} correction${corrections.length > 1 ? "s" : ""} proposée${corrections.length > 1 ? "s" : ""}` },
+    ...lignes.map((d) => el("p", { className: "dim", textContent: `• ${d}` })),
+    corrections.length > 8 ? el("p", { className: "dim", textContent: `… et ${corrections.length - 8} autres` }) : null);
+  ajouter(c);
+  return new Promise((res) => {
+    const fermer = (ok, msg) => { terminer(c, msg); res(ok); };
+    c.append(el("div", { className: "actions" },
+      btn("Appliquer", () => {
+        c.querySelectorAll("button, input").forEach((b) => (b.disabled = true));
+        res(true);
+      }, "pri"),
+      btn("Ignorer", () => fermer(false, "D'accord, je ne corrige rien."), "discret")));
+  });
 }
 
 // Bloc repliable « Travaille depuis X s » puis « A travaillé X s +N », comme dans Devin.
@@ -85,8 +110,9 @@ async function corrigerEnDirect(corrections) {
     bloc.append(e);
     return { fini: () => { e.className = "etape"; e.firstChild.innerHTML = ICONES.ok; } };
   };
+  const faits = [];
   try {
-    await travailler(corrections, etape);
+    await travailler(corrections, etape, faits);
   } finally {
     clearInterval(chrono);
     reflexion.remove();
@@ -100,9 +126,15 @@ async function corrigerEnDirect(corrections) {
     $("#btn-revoir").onclick = () => { details.open = true; details.scrollIntoView({ block: "start", behavior: "smooth" }); };
     $("#bilan").hidden = false;
   }
+  // « Annuler » sur les corrections, comme sur toute modification de l'assistant.
+  if (faits.length) {
+    const c = carte({ ton: "info", compacte: true, titre: `${faits.length} correction${faits.length > 1 ? "s" : ""} appliquée${faits.length > 1 ? "s" : ""}` });
+    ajouter(c);
+    avecAnnulation(c, faits);
+  }
 }
 
-async function travailler(corrections, etape) {
+async function travailler(corrections, etape, faits = []) {
   if (!corrections.length) etape("Aucune faute de saisie à corriger").fini();
   for (const c of corrections) {
     const texte = { "espaces en trop": "Espaces en trop supprimés",
@@ -112,7 +144,8 @@ async function travailler(corrections, etape) {
     await classeur.selectionner(c.ligne, c.col);
     await classeur.marquer(c.ligne, c.col, "live");
     await pause(PAUSE_MS);
-    await classeur.ecrire(c.ligne, c.col, c.apres, c.col === "Date_Heure_Prévue");
+    const fait = await classeur.ecrire(c.ligne, c.col, c.apres, c.col === "Date_Heure_Prévue");
+    if (fait) faits.push(fait);
     await classeur.marquer(c.ligne, c.col, "corrige");
     e.fini();
     setTimeout(() => classeur.marquer(c.ligne, c.col, null).catch(() => {}), 1500);
@@ -404,24 +437,15 @@ async function appliquerAction(a) {
     case "couleur": return classeur.colorerPlage(a.plage, a);
     case "ecrire": {
       if (a.plage) return classeur.ecrirePlage(a.plage, a.valeur);
-      const adresse = a.adresse ?? classeur.adresse(a.ligne, a.colonne);
-      if (!adresse) throw new Error(`colonne « ${a.colonne} » introuvable dans le tableau`);
-      return { adresse, snap: await classeur.ecrireAdresse(adresse, a.valeur) };
+      return { adresse: a.adresse, snap: await classeur.ecrireAdresse(a.adresse, a.valeur) };
     }
-    case "formule": {
-      const adresse = a.adresse ?? classeur.adresse(a.ligne, a.colonne);
-      if (!adresse) throw new Error(`colonne « ${a.colonne} » introuvable dans le tableau`);
-      return { adresse, snap: await classeur.ecrireAdresse(adresse, a.formule) };
-    }
+    case "formule":
+      return { adresse: a.adresse, snap: await classeur.ecrireAdresse(a.adresse, a.formule, true) };
     case "tri": return classeur.trier(a.plage, cleColonne(a.plage, a.colonne), /d/i.test(a.sens ?? ""));
     case "filtre": return classeur.filtrer(a.plage, cleColonne(a.plage, a.colonne), String(a.choix).split(";"));
     case "tableau": return classeur.tableau(a.plage, a.nom);
     case "validation": return classeur.validerListe(a.plage, a.choix);
-    case "commentaire": {
-      const adresse = a.adresse ?? classeur.adresse(a.ligne, a.colonne);
-      if (!adresse) throw new Error(`colonne « ${a.colonne} » introuvable dans le tableau`);
-      return classeur.commenter(adresse, a.texte);
-    }
+    case "commentaire": return classeur.commenter(a.adresse, a.texte);
     case "graphique": return classeur.grapher(a.plage, a.variante, a.titre);
     case "figer": return classeur.figer(a.lignes, a.colonnes);
     case "feuille": return classeur.creerFeuille(a.nom, a.contenu);
@@ -434,19 +458,18 @@ async function appliquerAction(a) {
 // Seules les écritures de cellule sont vérifiables en relecture.
 async function verifierAction(a) {
   if (!["ecrire", "formule"].includes(a.type) || a.plage) return true;
-  const adresse = a.adresse ?? classeur.adresse(a.ligne, a.colonne);
-  if (!adresse) return false;
-  const lu = await classeur.lireAdresse(adresse);
+  const lu = await classeur.lireAdresse(a.adresse);
   if (lu.erreur) return false;
   return String(lu.formule) === String(a.type === "formule" ? a.formule : a.valeur);
 }
 
-const NON_ANNULABLE = new Set(["tri", "filtre", "tableau", "commentaire", "graphique", "figer", "feuille"]);
+// Tout est annulable désormais : cellules (snapshots) et structures ({ defaire }).
+const NON_ANNULABLE = new Set();
 
 // La carte dit toujours la VÉRITÉ (cible : « ancien » → « nouveau ») ;
 // l'explication de l'IA est affichée en dessous, jamais à la place.
 async function decrire(a) {
-  const ou = a.adresse ?? classeur.adresse(a.ligne, a.colonne) ?? `ligne ${a.ligne} (${a.colonne})`;
+  const ou = a.adresse ?? "cellule inconnue";
   let verite;
   switch (a.type) {
     case "couleur":
@@ -522,7 +545,11 @@ function avecAnnulation(c, faits, label = "Annuler") {
     annuler.disabled = true;
     let echecs = 0;
     for (const f of [...faits].reverse()) {
-      try { await classeur.restaurerAdresse(f.adresse, f.snap); } catch { echecs++; }
+      try {
+        // {defaire} : actions de structure (tri, tableau, feuille…) ; {adresse,snap} : cellules.
+        if (f.defaire) await f.defaire();
+        else await classeur.restaurerAdresse(f.adresse, f.snap);
+      } catch { echecs++; }
     }
     dire(echecs ? `${echecs} restauration(s) ont échoué — vérifie le tableau.`
                 : "Retour en arrière : formules, valeurs et couleurs restaurées.");
@@ -566,6 +593,7 @@ function finir(reponse, pile, demande) {
   if (reponse) dire(reponse.replace(/\*\*/g, ""));
   if (demande) historique.push({ q: demande, r: (reponse ?? "").slice(0, 150) + (pile.length ? ` (${pile.length} modif. appliquées)` : "") });
   if (!pile.length) return;
+  pile.montree = true; // la carte annulation ne doit pas être affichée deux fois (finally de mission)
   const c = carte({ ton: "info", titre: `${pile.length} modification${pile.length > 1 ? "s" : ""} faite${pile.length > 1 ? "s" : ""} pendant cette mission`, compacte: true });
   ajouter(c);
   avecAnnulation(c, pile, "Tout annuler");
@@ -577,38 +605,60 @@ async function mission(demande) {
   const ctxFichiers = ctxPiecesTexte(attachees);
   rendrePieces();
   let attente = ajouter(el("p", { className: "reflexion", textContent: "En attente…" }));
-  for (let tour = 1; tour <= TOURS_MAX; tour++) {
-    const frais = await relirePlanning();
-    const ctxBase = frais?.kpi ? contexte(frais, classeur) : (brut?.entetes?.length ? contexteBrut(brut, classeur) : null);
-    if (!ctxBase) { attente.remove(); return dire("Impossible de lire un tableau sur la feuille active — ouvre ton planning.", "erreur"); }
-    let r;
-    try {
-      r = await demanderEnFile(() => {
-        attente.textContent = `Réflexion… (étape ${tour}/${TOURS_MAX})`;
-        return demander(demande, ctxBase + ctxSelection() + memoire() + ctxFichiers + formaterJournal(journal),
-                        reglages.cle, reglages.modele, tour === 1 ? attachees.filter((p) => p.mime) : [], reglages.vitesse);
-      });
-    } finally {
-      attente.remove(); // sinon « Réflexion… » reste affiché pour toujours en cas d'erreur
+  try {
+    for (let tour = 1; tour <= TOURS_MAX; tour++) {
+      const frais = await relirePlanning();
+      const ctxBase = classeur.t ? contexte(classeur.t, frais) : null;
+      if (!ctxBase) { attente.remove(); return finir("La feuille active est vide — rien à analyser.", pile, demande); }
+      let r;
+      try {
+        r = await demanderEnFile(() => {
+          attente.textContent = `Réflexion… (étape ${tour}/${TOURS_MAX})`;
+          return demander(demande, ctxBase + ctxSelection() + memoire() + ctxFichiers + formaterJournal(journal),
+                          reglages.cle, reglages.modele, tour === 1 ? attachees.filter((p) => p.mime) : [], reglages.vitesse);
+        });
+      } finally {
+        attente.remove(); // sinon « Réflexion… » reste affiché pour toujours en cas d'erreur
+      }
+      const { valides, refusees } = validerActions(r.actions);
+      // Mode autonome : jamais d'écrasement de formule sans confirmation humaine.
+      if (autonome) {
+        for (let i = valides.length - 1; i >= 0; i--) {
+          const a = valides[i];
+          if (!["ecrire", "formule"].includes(a.type) || a.plage) continue;
+          const lu = await classeur.lireAdresse(a.adresse).catch(() => null);
+          if (lu && String(lu.formule ?? "").startsWith("=")) {
+            raisonsRefus.set(a, "la cellule contient une formule — le mode autonome ne l'écrase pas");
+            valides.splice(i, 1); refusees.push(a);
+          }
+        }
+      }
+      if (refusees.length) refusees.forEach((a) => dire(`Action « ${a?.type ?? "?"} » refusée : ${raisonsRefus.get(a) ?? "invalide"}.`));
+      if (!valides.length && !refusees.length) return finir(r.reponse, pile, demande);
+      if (valides.length) {
+        // Mode autonome : pas de carte de confirmation — tout est exécuté puis affiché avec « Tout annuler ».
+        if (!autonome && !(await confirmerActions(valides))) return finir("Mission arrêtée.", pile, demande);
+        const bilan = await executerEtVerifier(valides, pile);
+        journal.push({ tour, bilan, refusees: refusees.length });
+        if (r.termine && !refusees.length && bilan.every((b) => b.ok)) return finir(r.reponse, pile, demande);
+      } else {
+        journal.push({ tour, bilan: [], refusees: refusees.length });
+        if (r.termine) return finir(r.reponse, pile, demande);
+      }
+      // Narration à chaque étape INTERMÉDIAIRE seulement — la dernière passe par finir (sinon doublon).
+      if (r.reponse) dire(r.reponse);
+      attente = ajouter(el("p", { className: "reflexion", textContent: "Réflexion…" }));
     }
-    const { valides, refusees } = validerActions(r.actions);
-    if (refusees.length) refusees.forEach((a) => dire(`Action « ${a?.type ?? "?"} » refusée : ${raisonsRefus.get(a) ?? "invalide"}.`));
-    if (!valides.length && !refusees.length) return finir(r.reponse, pile, demande);
-    // Le texte de l'IA s'affiche à chaque étape — elle dit ce qu'elle fait, pas seulement à la fin.
-    if (r.reponse) dire(r.reponse);
-    if (valides.length) {
-      // Mode autonome : pas de carte de confirmation — tout est exécuté puis affiché avec « Tout annuler ».
-      if (!autonome && !(await confirmerActions(valides))) return finir("Mission arrêtée.", pile, demande);
-      const bilan = await executerEtVerifier(valides, pile);
-      journal.push({ tour, bilan, refusees: refusees.length });
-      if (r.termine && !refusees.length && bilan.every((b) => b.ok)) return finir(r.reponse, pile, demande);
-    } else {
-      journal.push({ tour, bilan: [], refusees: refusees.length });
-      if (r.termine) return finir(r.reponse, pile, demande);
+    return finir("J'ai fait 5 étapes sans tout terminer — vérifie le résultat.", pile, demande);
+  } finally {
+    // Plantage en cours de mission (Google coupé, erreur Excel…) : ce qui est déjà
+    // appliqué doit pouvoir s'annuler — la carte « Tout annuler » apparaît quand même.
+    if (pile.length && !pile.montree) {
+      const c = carte({ ton: "info", titre: `${pile.length} modification(s) faite(s) avant l'erreur`, compacte: true });
+      ajouter(c);
+      avecAnnulation(c, pile, "Tout annuler");
     }
-    attente = ajouter(el("p", { className: "reflexion", textContent: "Réflexion…" }));
   }
-  return finir("J'ai fait 5 étapes sans tout terminer — vérifie le résultat.", pile, demande);
 }
 
 // ---------- Carte « colorer la sélection » ----------
@@ -747,7 +797,6 @@ async function repondre(question) {
     const p = dire("Pour répondre aux questions libres, active l'IA dans les réglages. Sans IA, essaie les suggestions ci-dessous.");
     return void p.append(" ", el("button", { type: "button", className: "lien", textContent: "Ouvrir les réglages", onclick: ouvrirReglages }));
   }
-  if (!resultat?.kpi) return void dire("Lance d'abord l'analyse avec le bouton en haut.");
   try {
     await mission(question); // l'IA voit la demande en premier : pas d'interception par mots-clés
   } catch (e) {

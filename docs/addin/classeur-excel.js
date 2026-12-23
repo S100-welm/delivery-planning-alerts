@@ -1,7 +1,8 @@
 // Accès au vrai classeur via Office.js. Même interface que ClasseurDemo.
 /* global Excel */
 
-// Tout se fait sur la feuille ACTIVE : l'assistant suit l'utilisateur, pas un nom en dur.
+// Les actions écrivent sur la feuille du tableau lu (épinglée pendant toute une mission),
+// jamais sur une feuille sur laquelle l'utilisateur serait passé entre-temps.
 const COULEURS = { live: "#E3D5F5", corrige: "#C6EFCE", erreur: "#FFC7CE" };
 const lettre = (n) => (n < 26 ? "" : lettre(Math.floor(n / 26) - 1)) + String.fromCharCode(65 + (n % 26));
 
@@ -9,7 +10,15 @@ export class ClasseurExcel {
   constructor() {
     this.entetes = [];
     this.origine = { ligne: 0, col: 0 };
+    this.cible = null;            // nom de la feuille lue — épinglée jusqu'à la prochaine lecture
     this.couleursAvant = new Map(); // pour rendre la couleur d'origine après un surlignage
+  }
+
+  // La feuille du tableau lu. getItem, pas « active » : sinon « Tout annuler » ou une
+  // écriture en retard d'une mission peuvent tomber sur la mauvaise feuille.
+  _ws(ctx) {
+    return this.cible ? ctx.workbook.worksheets.getItem(this.cible)
+                      : ctx.workbook.worksheets.getActiveWorksheet();
   }
 
   async lire() {
@@ -17,15 +26,31 @@ export class ClasseurExcel {
       const ws = ctx.workbook.worksheets.getActiveWorksheet();
       ws.load("name");
       const plage = ws.getUsedRange();
-      plage.load("values,formulas,rowIndex,columnIndex");
+      // text = ce qu'affiche Excel (dates lisibles, pas 46379.5)
+      plage.load("values,formulas,text,rowIndex,columnIndex");
+      ctx.workbook.worksheets.load("items/name");
       await ctx.sync();
       this.nomFeuille = ws.name;
-      if (!plage.values.length || !plage.values[0]?.length) return null;
-      this.origine = { ligne: plage.rowIndex, col: plage.columnIndex };
-      this.formules = plage.formulas;
-      const [entetes = [], ...lignes] = plage.values;
+      this.autres = ctx.workbook.worksheets.items.map((w) => w.name).filter((n) => n !== ws.name);
+      const vide = (r) => !r || r.every((v) => v === "" || v == null);
+      if (plage.values.every(vide)) return null; // feuille vide : getUsedRange renvoie quand même A1
+      // Ligne de titre au-dessus du tableau : ≤1 cellule remplie, ligne suivante pleine.
+      const nonVides = (r) => (r ?? []).filter((v) => v !== "" && v != null).length;
+      const decal = nonVides(plage.values[0]) <= 1 && nonVides(plage.values[1]) >= 3 ? 1 : 0;
+      this.origine = { ligne: plage.rowIndex + decal, col: plage.columnIndex };
+      this.formules = plage.formulas.slice(decal);
+      const lignes = plage.values.slice(decal);
+      const [entetes = [], ...donnees] = lignes;
       this.entetes = entetes.map((e) => String(e).trim());
-      return { entetes, lignes };
+      // Tableau générique pour le contexte IA : vrais n° de lignes + texte affiché.
+      this.t = {
+        feuille: ws.name, autres: this.autres,
+        lettres: this.entetes.map((_, i) => lettre(plage.columnIndex + i)),
+        textes: plage.text.slice(decal),
+        ligneTitres: this.origine.ligne + 1, // n° Excel de la ligne d'en-têtes
+      };
+      this.cible = ws.name;
+      return { entetes, lignes: donnees };
     });
   }
 
@@ -46,16 +71,22 @@ export class ClasseurExcel {
 
   async _cellule(ligne, col, action) {
     return Excel.run(async (ctx) => {
-      const c = ctx.workbook.worksheets.getActiveWorksheet().getRange(this.adresse(ligne, col));
+      const c = this._ws(ctx).getRange(this.adresse(ligne, col));
       await action(c, ctx);
       await ctx.sync();
     });
   }
 
+  // Renvoie {adresse, snap} : les corrections automatiques deviennent annulables.
   async ecrire(ligne, col, valeur, formatDate = false) {
-    await this._cellule(ligne, col, (c) => {
+    return Excel.run(async (ctx) => {
+      const adresse = this.adresse(ligne, col);
+      const c = this._ws(ctx).getRange(adresse);
+      const avant = await this._snapshot(c, ctx);
       c.values = [[valeur]];
       if (formatDate) c.numberFormat = [["dd/mm/yyyy hh:mm"]];
+      await ctx.sync();
+      return { adresse, snap: avant };
     });
   }
 
@@ -87,14 +118,14 @@ export class ClasseurExcel {
     c.format.fill.load("color");
     c.format.font.load("color,bold");
     await ctx.sync();
-    return { adresse: c.address.split("!").pop(), formule: c.formulas[0]?.[0],
+    return { adresse: c.address.split("!").pop(), feuille: this.cible, formule: c.formulas[0]?.[0],
              nombre: c.numberFormat[0]?.[0], fond: c.format.fill.color,
              encre: c.format.font.color, gras: c.format.font.bold };
   }
 
   async lireAdresse(adresse) {
     return Excel.run(async (ctx) => {
-      const c = ctx.workbook.worksheets.getActiveWorksheet().getRange(adresse);
+      const c = this._ws(ctx).getRange(adresse);
       const snap = await this._snapshot(c, ctx);
       c.load("values,valueTypes");
       await ctx.sync();
@@ -103,22 +134,24 @@ export class ClasseurExcel {
     });
   }
 
-  // Écrit dans une cellule (valeur ou formule « =… »). Renvoie le snapshot d'avant (pour Annuler).
-  async ecrireAdresse(adresse, valeur) {
+  // Écrit dans une cellule. « =… » part en formule, le reste en texte brut (values) :
+  // « +33 6… » ou « - à rappeler » ne doivent pas devenir des formules cassées.
+  // Renvoie le snapshot d'avant (pour Annuler). Pas de select() : ça écraserait la sélection jointe.
+  async ecrireAdresse(adresse, valeur, estFormule = false) {
     return Excel.run(async (ctx) => {
-      const c = ctx.workbook.worksheets.getActiveWorksheet().getRange(adresse);
+      const c = this._ws(ctx).getRange(adresse);
       const avant = await this._snapshot(c, ctx);
-      c.formulas = [[valeur]];
-      c.select();
+      if (estFormule) c.formulas = [[valeur]]; else c.values = [[valeur]];
       await ctx.sync();
       return avant;
     });
   }
 
-  // Restaure exactement ce que _snapshot a capturé.
+  // Restaure exactement ce que _snapshot a capturé, sur la feuille du snapshot.
   async restaurerAdresse(adresse, snap) {
     return Excel.run(async (ctx) => {
-      const c = ctx.workbook.worksheets.getActiveWorksheet().getRange(adresse);
+      const ws = snap.feuille ? ctx.workbook.worksheets.getItem(snap.feuille) : this._ws(ctx);
+      const c = ws.getRange(adresse);
       if ("formule" in snap) c.formulas = [[snap.formule ?? ""]];
       if (snap.nombre) c.numberFormat = [[snap.nombre]];
       if ("fond" in snap) {
@@ -148,7 +181,7 @@ export class ClasseurExcel {
     await ctx.sync();
     return cellules.map((c) => ({
       adresse: c.address.split("!").pop(),
-      snap: { formule: c.formulas[0]?.[0], nombre: c.numberFormat[0]?.[0],
+      snap: { feuille: this.cible, formule: c.formulas[0]?.[0], nombre: c.numberFormat[0]?.[0],
               fond: c.format.fill.color, encre: c.format.font.color, gras: c.format.font.bold },
     }));
   }
@@ -156,7 +189,7 @@ export class ClasseurExcel {
   // Colore une plage ; renvoie un snapshot par cellule pour « Tout annuler ».
   async colorerPlage(plage, { fond, encre, gras }) {
     return Excel.run(async (ctx) => {
-      const pl = ctx.workbook.worksheets.getActiveWorksheet().getRange(plage);
+      const pl = this._ws(ctx).getRange(plage);
       const faits = await this._snapshotPlage(ctx, pl);
       if (fond) pl.format.fill.color = fond;
       if (encre) pl.format.font.color = encre;
@@ -169,7 +202,7 @@ export class ClasseurExcel {
   // Écrit la même valeur dans toute la plage ; snapshot par cellule pour « Tout annuler ».
   async ecrirePlage(plage, valeur) {
     return Excel.run(async (ctx) => {
-      const pl = ctx.workbook.worksheets.getActiveWorksheet().getRange(plage);
+      const pl = this._ws(ctx).getRange(plage);
       const faits = await this._snapshotPlage(ctx, pl);
       pl.formulas = Array.from({ length: pl.rowCount }, () => Array(pl.columnCount).fill(valeur));
       await ctx.sync();
@@ -177,49 +210,82 @@ export class ClasseurExcel {
     });
   }
 
-  // ----- Actions sans retour en arrière (pas de snapshot possible) -----
+  // ----- Actions autrefois « non annulables » : chacune renvoie { defaire } -----
+  // La pile d'annulation accepte soit { adresse, snap }, soit { defaire }.
+
+  // Restaure le contenu entier d'une plage (sert à annuler un tri).
+  async restaurerPlage(plage, formulas) {
+    return Excel.run(async (ctx) => {
+      this._ws(ctx).getRange(plage).formulas = formulas;
+      await ctx.sync();
+    });
+  }
+
   async trier(plage, cleColonne, decroissant) {
     return Excel.run(async (ctx) => {
-      ctx.workbook.worksheets.getActiveWorksheet().getRange(plage)
-         .sort.apply([{ key: cleColonne, ascending: !decroissant }], false);
+      const pl = this._ws(ctx).getRange(plage);
+      pl.load("formulas,values,rowCount");
       await ctx.sync();
-      return [];
+      const avant = pl.formulas; // état complet → le tri devient annulable
+      // La 1re ligne = les en-têtes ? On trie la sous-plage en dessous, sinon ils partiraient dans les données.
+      const tete = (pl.values[0] ?? []).map((v) => String(v).trim());
+      const cible = JSON.stringify(tete) === JSON.stringify(this.entetes)
+        ? pl.getOffsetRange(1, 0).getResizedRange(pl.rowCount - 1, tete.length)
+        : pl;
+      cible.sort.apply([{ key: cleColonne, ascending: !decroissant }]);
+      await ctx.sync();
+      return { defaire: () => this.restaurerPlage(plage, avant) };
     });
   }
 
   async tableau(plage, nom) {
     return Excel.run(async (ctx) => {
-      const t = ctx.workbook.worksheets.getActiveWorksheet().tables.add(plage, true);
+      const t = this._ws(ctx).tables.add(plage, true);
       if (nom) t.name = String(nom).replace(/\W/g, "_").slice(0, 50);
+      t.load("name");
       await ctx.sync();
-      return [];
+      return { defaire: () => Excel.run(async (c2) => {
+        this._ws(c2).tables.getItem(t.name).convertToRange();
+        await c2.sync();
+      }) };
     });
   }
 
   async validerListe(plage, choix) {
     return Excel.run(async (ctx) => {
-      ctx.workbook.worksheets.getActiveWorksheet().getRange(plage)
-         .dataValidation.rule = { list: { inCellDropDown: true, source: choix } };
+      // L'API veut des virgules dans « source », pas des « ; » du schéma IA.
+      this._ws(ctx).getRange(plage)
+         .dataValidation.rule = { list: { inCellDropDown: true, source: String(choix).split(";").join(",") } };
       await ctx.sync();
-      return [];
+      return { defaire: () => Excel.run(async (c2) => {
+        this._ws(c2).getRange(plage).dataValidation.clear();
+        await c2.sync();
+      }) };
     });
   }
 
   async filtrer(plage, cleColonne, valeurs) {
     return Excel.run(async (ctx) => {
-      ctx.workbook.worksheets.getActiveWorksheet().getRange(plage).autoFilter
-         .apply(ctx.workbook.worksheets.getActiveWorksheet().getRange(plage), cleColonne,
-                { filterOn: Excel.FilterOn.values, values: valeurs });
+      const ws = this._ws(ctx);
+      // autoFilter est sur la feuille, pas sur la plage (une plage n'a pas d'autoFilter).
+      ws.autoFilter.apply(ws.getRange(plage), cleColonne, { filterOn: Excel.FilterOn.values, values: valeurs });
       await ctx.sync();
-      return [];
+      return { defaire: () => Excel.run(async (c2) => {
+        this._ws(c2).autoFilter.clearCriteria();
+        await c2.sync();
+      }) };
     });
   }
 
   async commenter(adresse, texte) {
     return Excel.run(async (ctx) => {
-      ctx.workbook.comments.add(ctx.workbook.worksheets.getActiveWorksheet().getRange(adresse), texte);
+      const cm = ctx.workbook.comments.add(this._ws(ctx).getRange(adresse), texte);
+      cm.load("id");
       await ctx.sync();
-      return [];
+      return { defaire: () => Excel.run(async (c2) => {
+        ctx.workbook.comments.getItem(cm.id).delete();
+        await c2.sync();
+      }) };
     });
   }
 
@@ -227,21 +293,28 @@ export class ClasseurExcel {
     const TYPES = { colonnes: Excel.ChartType.columnClustered, barres: Excel.ChartType.barClustered,
                     lignes: Excel.ChartType.line, secteurs: Excel.ChartType.pie };
     return Excel.run(async (ctx) => {
-      const ws = ctx.workbook.worksheets.getActiveWorksheet();
+      const ws = this._ws(ctx);
       const g = ws.charts.add(TYPES[variante] ?? Excel.ChartType.columnClustered, ws.getRange(plage), "Auto");
       if (titre) { g.title.text = String(titre); g.title.visible = true; }
+      g.load("name");
       await ctx.sync();
-      return [];
+      return { defaire: () => Excel.run(async (c2) => {
+        this._ws(c2).charts.getItem(g.name).delete();
+        await c2.sync();
+      }) };
     });
   }
 
   async figer(lignes, colonnes) {
     return Excel.run(async (ctx) => {
-      const fp = ctx.workbook.worksheets.getActiveWorksheet().freezePanes;
+      const fp = this._ws(ctx).freezePanes;
       if (lignes) fp.freezeRows(lignes);
       if (colonnes) fp.freezeColumns(colonnes);
       await ctx.sync();
-      return [];
+      return { defaire: () => Excel.run(async (c2) => {
+        this._ws(c2).freezePanes.unfreeze();
+        await c2.sync();
+      }) };
     });
   }
 
@@ -250,12 +323,17 @@ export class ClasseurExcel {
     const lignes = contenu.split("\n").map((l) => l.split(";"));
     const largeur = Math.max(...lignes.map((l) => l.length));
     const valeurs = lignes.map((l) => [...l, ...Array(largeur - l.length).fill("")]);
+    const nomFeuille = String(nom).trim();
     return Excel.run(async (ctx) => {
-      const ws = ctx.workbook.worksheets.add(String(nom).trim());
+      const ws = ctx.workbook.worksheets.add(nomFeuille);
       ws.getRangeByIndexes(0, 0, valeurs.length, largeur).values = valeurs;
       ws.getRangeByIndexes(0, 0, 1, largeur).format.font.bold = true;
       await ctx.sync();
-      return [];
+      // Annuler = supprimer la feuille que l'assistant vient de créer.
+      return { defaire: () => Excel.run(async (c2) => {
+        c2.workbook.worksheets.getItem(nomFeuille).delete();
+        await c2.sync();
+      }) };
     });
   }
 
@@ -298,7 +376,7 @@ export class ClasseurExcel {
   // puis ajuste la largeur des colonnes. Relançable : les règles sont remplacées.
   async mettreEnForme(nbLignes) {
     return Excel.run(async (ctx) => {
-      const ws = ctx.workbook.worksheets.getActiveWorksheet();
+      const ws = this._ws(ctx);
       const debut = this.origine.ligne + 1, fin = this.origine.ligne + nbLignes;
       const col = (nom) => { const i = this.entetes.indexOf(nom); return i < 0 ? null : lettre(this.origine.col + i); };
       const regle = (plage, texte, fond, encre, gras = false) => {
