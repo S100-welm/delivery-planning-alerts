@@ -104,3 +104,24 @@ test("taillePlage : compte les cellules d'une plage", () => {
   assert.equal(taillePlage("A1:Z400"), 10400);
   assert.equal(taillePlage("n'importe quoi"), 0);
 });
+
+test("contournements des garde-fous : tous refusés", () => {
+  // formule cachée dans ecrire (le setter écrit dans .formulas)
+  assert.ok(!actionValide({ type: "ecrire", adresse: "A2", valeur: "=WEBSERVICE(\"http://x\")" }));
+  assert.ok(!actionValide({ type: "ecrire", adresse: "A2", valeur: "=A1+1" }));
+  assert.ok(!actionValide({ type: "ecrire", adresse: "A2", valeur: "@somme" }));
+  // …mais un nombre négatif ou décimal reste une valeur normale
+  assert.ok(actionValide({ type: "ecrire", adresse: "A2", valeur: "-168" }));
+  assert.ok(actionValide({ type: "ecrire", adresse: "A2", valeur: "3,5" }));
+  // adresse + plage : deux cibles = refus
+  assert.ok(!actionValide({ type: "ecrire", adresse: "A2", plage: "A1:Z5000", valeur: "x" }));
+  // plage illisible (taillePlage = 0)
+  assert.ok(!actionValide({ type: "couleur", plage: "n'importe quoi", fond: "#FFC7CE" }));
+  assert.ok(!actionValide({ type: "ecrire", plage: "99999ZZ", valeur: "x" }));
+  assert.ok(!actionValide({ type: "ecrire", plage: "F-31", valeur: "x" }));
+  // plage dans « adresse » : passe par « plage », pas par ecrireAdresse
+  assert.ok(!actionValide({ type: "ecrire", adresse: "F31:I38", valeur: "168" }));
+  assert.ok(!actionValide({ type: "formule", adresse: "F31:I38", formule: "=SOMME(A1:A2)" }));
+  // formule ne cible jamais une plage
+  assert.ok(!actionValide({ type: "formule", plage: "A1:A5", formule: "=1" }));
+});

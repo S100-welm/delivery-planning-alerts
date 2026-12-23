@@ -5,11 +5,13 @@ import { formatDate } from "./regles.js";
 const SYSTEME = "Tu es l'assistant d'un exploitant transport (planning de livraisons Excel). " +
   "Réponds en français simple et court, sans jargon, à la question posée : ne récite pas les chiffres du planning sauf si on te les demande. " +
   "Quand l'utilisateur parle de « la case », « cette cellule », « la case sélectionnée » ou d'un numéro de cellule, il désigne la sélection jointe quand elle existe. " +
-  "Tu réponds TOUJOURS en JSON : {\"reponse\":\"ton texte\",\"actions\":[...],\"termine\":true}. " +
+  "Tu réponds TOUJOURS en JSON : {\"reponse\":\"ton texte\",\"actions\":[...],\"termine\":bool}. " +
+  "« termine » = true quand la demande est entièrement traitée ; false si tu dois continuer après l'exécution — tu recevras un journal de ce qui a été fait ou refusé, avec le planning relu (5 étapes max). " +
   "actions : liste vide si rien à modifier ; plusieurs actions possibles pour une demande composée « X et Y ». Actions : " +
   "ecrire {adresse \"E30\" ou ligne+colonne ou plage \"F31:I38\", valeur} (plage = même valeur partout) ; " +
-  "formule {adresse ou ligne+colonne, formule \"=NB.SI(...)\"} (écrire une formule Excel) ; " +
+  "formule {adresse ou ligne+colonne, formule \"=COUNTIF(F2:F16,\\\"Retard\\\")\"} ; " +
   "couleur {plage \"F2:F16\", fond \"#FFC7CE\", encre \"#9C0006\", gras} (colorer des cellules). " +
+  "Les formules sont TOUJOURS en anglais avec des VIRGULES (=COUNTIF, =SUM, =IF...) : Excel les affiche en français tout seul. " +
   "Pour construire un tableau ou une colonne calculée, combine plusieurs actions formule/ecrire/couleur. " +
   "N'invente jamais de cellule : sélection jointe ou ligne présente dans les données. " +
   "Formules interdites : WEBSERVICE, HYPERLINK, RTD, STOCKHISTORY, IMAGE et toute référence à un autre classeur [x]. " +
@@ -30,15 +32,20 @@ export const reglages = {
   },
 };
 
-export function contexte(resultat) {
+export function contexte(resultat, classeur) {
   const k = resultat.kpi;
+  const colonnes = (classeur?.entetes ?? []).map((e, i) => `${classeur.lettreCol(i)}=${e}`).join(" ; ");
+  const formules = classeur?.formulesActives?.() ?? [];
   const lignes = resultat.livraisons.slice(0, MAX_LIGNES).map((l) =>
-    [l.ligne, l["ID_Expédition"], l.Client, l.Transporteur, l._date ? formatDate(l._date) : "?", l.Statut, l["Priorité"], l.Notes ?? ""].join(" ; "));
+    [l.ligne, l["ID_Expédition"], l.Client, l.Transporteur, l.Adresse_Livraison ?? "",
+     l._date ? formatDate(l._date) : "?", l.Statut, l["Priorité"], l.Email_Contact ?? "", l.Notes ?? ""].join(" ; "));
   return [
     `Maintenant : ${formatDate(new Date())}.`,
     `KPI : ${k.total} livraisons, ${k.livrees} livrées, ${k.retards} en retard, ${k.litiges} litiges, ponctualité ${k.otd ?? "n/a"} %.`,
     `Points détectés : ${resultat.problemes.map((p) => `${p.type} ligne ${p.ligne} (${p.id ?? "?"})`).join(", ") || "aucun"}.`,
-    "Livraisons (ligne ; ID ; client ; transporteur ; prévue ; statut ; priorité ; notes) :",
+    `Colonnes (lettre=nom) : ${colonnes}.`,
+    ...(formules.length ? [`Cellules avec formule : ${formules.slice(0, 20).join(" ; ")}.`] : []),
+    "Livraisons (ligne ; ID ; client ; transporteur ; adresse ; prévue ; statut ; priorité ; email ; notes) :",
     ...lignes,
   ].join("\n");
 }
@@ -59,11 +66,17 @@ export function extraireActions(texte) {
 }
 
 // ---------- Validation des actions : le schéma aide, le code décide ----------
+const CELLULE = /^[A-Z]{1,3}\d{1,5}$/;                    // une seule cellule — jamais de plage ici
 const ADRESSE = /^[A-Z]{1,3}\d{1,5}(?::[A-Z]{1,3}\d{1,5})?$/;
 const COULEUR = /^#[0-9A-F]{6}$/i;
 // Fonctions qui peuvent envoyer des données à l'extérieur ou créer des liens ; « [ » = référence à un autre classeur.
 const FONCTIONS_INTERDITES = /WEBSERVICE|HYPERLINK|RTD|STOCKHISTORY|IMAGE|\[/i;
 const MAX_CELLULES = 200;
+
+// Une valeur qui s'écrit comme une formule (=, +, -, @) sauf les simples nombres.
+const commeFormule = (v) => /^\s*[=+\-@]/.test(v) && !/^\s*[+-]?\d+([.,]\d+)?\s*$/.test(v);
+// Plage lisible et raisonnable : taillePlage renvoie 0 si illisible → refusée.
+const plageOk = (p) => ADRESSE.test(p) && taillePlage(p) > 0 && taillePlage(p) <= MAX_CELLULES;
 
 // Nombre de cellules d'une plage « A1 » ou « A1:B20 » ; 0 si illisible.
 export function taillePlage(plage) {
@@ -76,17 +89,20 @@ export function taillePlage(plage) {
 }
 
 export function actionValide(a) {
-  const cible = (a?.adresse && ADRESSE.test(a.adresse) && taillePlage(a.adresse) <= MAX_CELLULES) ||
-                (Number.isInteger(a?.ligne) && a.ligne >= 2 && typeof a?.colonne === "string" && a.colonne.length <= 50);
-  switch (a?.type) {
+  if (!a || typeof a !== "object") return false;
+  if (a.adresse && a.plage) return false;                  // une seule cible à la fois
+  if (a.plage !== undefined && !plageOk(a.plage)) return false;
+  if (a.adresse !== undefined && !CELLULE.test(a.adresse)) return false; // « F31:I38 » passe par « plage »
+  const cible = a.adresse || (Number.isInteger(a.ligne) && a.ligne >= 2 && typeof a.colonne === "string" && a.colonne.length <= 50);
+  switch (a.type) {
     case "ecrire":
-      return (cible || (typeof a.plage === "string" && ADRESSE.test(a.plage) && taillePlage(a.plage) <= MAX_CELLULES)) &&
-             a.valeur !== undefined && String(a.valeur).length <= 500;
+      return (cible || a.plage) && a.valeur !== undefined && String(a.valeur).length <= 500 &&
+             !commeFormule(String(a.valeur));              // une formule passe par « formule », pas « ecrire »
     case "formule":
       return cible && typeof a.formule === "string" && a.formule.startsWith("=") &&
              a.formule.length <= 1000 && !FONCTIONS_INTERDITES.test(a.formule);
     case "couleur":
-      return typeof a.plage === "string" && ADRESSE.test(a.plage) && taillePlage(a.plage) <= MAX_CELLULES &&
+      return Boolean(a.plage) && !cible &&
              (!a.fond || COULEUR.test(a.fond)) && (!a.encre || COULEUR.test(a.encre)) &&
              (a.fond || a.encre || a.gras !== undefined);
     default:
@@ -121,7 +137,7 @@ const SCHEMA = {
     },
     termine: { type: "BOOLEAN" },
   },
-  required: ["reponse"],
+  required: ["reponse", "actions", "termine"],
 };
 
 const SURCHARGE = new Set([429, 500, 503]);

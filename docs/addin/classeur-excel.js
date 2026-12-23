@@ -18,17 +18,29 @@ export class ClasseurExcel {
       await ctx.sync();
       if (ws.isNullObject) return null;
       const plage = ws.getUsedRange();
-      plage.load("values,rowIndex,columnIndex");
+      plage.load("values,formulas,rowIndex,columnIndex");
       await ctx.sync();
       this.origine = { ligne: plage.rowIndex, col: plage.columnIndex };
+      this.formules = plage.formulas;
       const [entetes = [], ...lignes] = plage.values;
       this.entetes = entetes.map((e) => String(e).trim());
       return { entetes, lignes };
     });
   }
 
+  lettreCol(i) { return lettre(this.origine.col + i); }
+
+  // Cellules contenant une vraie formule : « G20 → =COUNTIF(...) ». Pour le contexte IA.
+  formulesActives() {
+    return (this.formules ?? []).flatMap((r, i) =>
+      r.map((f, j) => (typeof f === "string" && f.startsWith("=") ? `${lettre(this.origine.col + j)}${this.origine.ligne + i + 1} → ${f}` : null))
+       .filter(Boolean));
+  }
+
+  // null si la colonne est inconnue : sinon indexOf(-1) viserait la colonne « @ ».
   adresse(ligne, col) {
-    return lettre(this.origine.col + this.entetes.indexOf(col)) + (this.origine.ligne + ligne);
+    const i = this.entetes.indexOf(col);
+    return i < 0 ? null : lettre(this.origine.col + i) + (this.origine.ligne + ligne);
   }
 
   async _cellule(ligne, col, action) {
@@ -80,8 +92,14 @@ export class ClasseurExcel {
   }
 
   async lireAdresse(adresse) {
-    return Excel.run(async (ctx) =>
-      this._snapshot(ctx.workbook.worksheets.getItem(FEUILLE).getRange(adresse), ctx));
+    return Excel.run(async (ctx) => {
+      const c = ctx.workbook.worksheets.getItem(FEUILLE).getRange(adresse);
+      const snap = await this._snapshot(c, ctx);
+      c.load("values,valueTypes");
+      await ctx.sync();
+      // #NAME?/#REF! = formule enregistrée mais non calculée → la vérification doit le voir.
+      return { ...snap, valeur: c.values[0]?.[0], erreur: String(c.valueTypes[0]?.[0]) === "Error" };
+    });
   }
 
   // Écrit dans une cellule (valeur ou formule « =… »). Renvoie le snapshot d'avant (pour Annuler).

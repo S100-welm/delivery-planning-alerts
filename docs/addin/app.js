@@ -347,66 +347,151 @@ async function envoyerSelection(event) {
 }
 
 // ---------- Actions proposées par l'IA ----------
-// Une action couleur renvoie plusieurs snapshots (un par cellule) : on aplatit.
+// Une action couleur/plage renvoie plusieurs snapshots (un par cellule) : on aplatit.
 async function appliquerAction(a) {
   if (a.type === "couleur") return classeur.colorerPlage(a.plage, a);
   if (a.plage) return classeur.ecrirePlage(a.plage, a.valeur); // écrire la même valeur partout
   const adresse = a.adresse ?? classeur.adresse(a.ligne, a.colonne);
+  if (!adresse) throw new Error(`colonne « ${a.colonne} » introuvable dans le tableau`);
   const avant = await classeur.ecrireAdresse(adresse, a.type === "formule" ? a.formule : a.valeur);
   return { adresse, snap: avant };
 }
 
 // Relit ce qu'on vient d'écrire : écriture enregistrée ≠ écriture vérifiée.
+// valueTypes « Error » = formule bien écrite mais affichée #NAME?/#REF!.
 async function verifierAction(a) {
   if (a.type === "couleur" || a.plage) return true;
   const adresse = a.adresse ?? classeur.adresse(a.ligne, a.colonne);
+  if (!adresse) return false;
   const lu = await classeur.lireAdresse(adresse);
+  if (lu.erreur) return false;
   return String(lu.formule) === String(a.type === "formule" ? a.formule : a.valeur);
 }
 
-function descriptionAction(a) {
-  if (a.explication) return a.explication;
-  const ou = a.adresse ?? `ligne ${a.ligne} (${a.colonne})`;
-  if (a.type === "formule") return `écrire la formule ${a.formule} en ${ou}`; // formule affichée en entier
-  if (a.type === "couleur") return `colorer ${a.plage}${a.fond ? ` en ${a.fond}` : ""}${a.gras ? ", en gras" : ""}`;
-  if (a.plage) return `écrire « ${a.valeur} » dans ${a.plage}`;
-  return `écrire « ${a.valeur} » en ${ou}`;
+// La carte dit toujours la VÉRITÉ (cible : « ancien » → « nouveau ») ;
+// l'explication de l'IA est affichée en dessous, jamais à la place.
+async function decrire(a) {
+  const ou = a.adresse ?? a.plage ?? classeur.adresse(a.ligne, a.colonne) ?? `ligne ${a.ligne} (${a.colonne})`;
+  let verite;
+  if (a.type === "couleur") {
+    verite = `${a.plage} : colorer le fond en ${a.fond ?? "—"}${a.encre ? `, texte ${a.encre}` : ""}${a.gras !== undefined ? `, gras ${a.gras ? "oui" : "non"}` : ""}`;
+  } else if (a.plage) {
+    verite = `${a.plage} : écrire « ${a.valeur} » dans chaque cellule`;
+  } else {
+    const lu = await classeur.lireAdresse(ou).catch(() => null);
+    const avant = lu && lu.formule !== undefined && lu.formule !== "" ? `« ${lu.formule} »` : "(vide)";
+    verite = `${ou} : ${avant} → ${a.type === "formule" ? `formule ${a.formule}` : `« ${a.valeur} »`}`;
+  }
+  return a.explication ? `${verite} — ${a.explication}` : verite;
 }
 
-// Carte de confirmation, comme sur Devin : rien n'est écrit sans un clic,
-// et « Annuler » restaure formule + format d'origine.
-function carteActionIA(actions) {
+// Carte de confirmation, comme sur Devin : rien n'est écrit sans un clic.
+// Renvoie une Promise<bool> : true si l'utilisateur a validé.
+async function confirmerActions(actions) {
+  const lignes = await Promise.all(actions.map(decrire));
   const c = carte({ ton: "question", titre: `Modification${actions.length > 1 ? "s" : ""} proposée${actions.length > 1 ? "s" : ""}` },
-    ...actions.map((a) => el("p", { className: "dim", textContent: `• ${descriptionAction(a)}` })));
-  c.append(el("div", { className: "actions" },
-    btn("Appliquer", async () => {
-      const faits = [];
-      let nonVerifiees = 0;
-      try {
-        for (const a of actions) {
-          faits.push(...[].concat(await appliquerAction(a)));
-          if (!(await verifierAction(a))) nonVerifiees++;
-        }
-      } catch (e) {
-        dire(`Je n'ai pas tout appliqué (${e.message}) — ${faits.length} modification(s) déjà faite(s).`, "erreur");
-      }
-      if (!faits.length) return;
-      terminer(c, `${faits.length} modification${faits.length > 1 ? "s" : ""} appliquée${faits.length > 1 ? "s" : ""}` +
-                  (nonVerifiees ? ` — ${nonVerifiees} non vérifiée(s), vérifie dans le tableau.` : " et vérifiée(s)."));
-      avecAnnulation(c, faits);
-    }, "pri"),
-    btn("Refuser", () => terminer(c, "D'accord, rien n'est modifié."), "discret")));
-  return c;
+    ...lignes.map((d) => el("p", { className: "dim", textContent: `• ${d}` })));
+  ajouter(c);
+  return new Promise((res) => {
+    const fermer = (ok, msg) => { terminer(c, msg); res(ok); };
+    c.append(el("div", { className: "actions" },
+      btn("Appliquer", () => {
+        c.querySelectorAll("button, input").forEach((b) => (b.disabled = true)); // anti double-clic
+        res(true); // la carte reste visible pendant l'exécution, verrouillée
+      }, "pri"),
+      btn("Refuser", () => fermer(false, "D'accord, rien n'est modifié."), "discret")));
+  });
 }
 
-// Bouton « Annuler » : restaure les snapshots (formule + format), pas juste la valeur.
-function avecAnnulation(c, faits) {
-  const annuler = btn("Annuler", async () => {
+// Exécute une vague d'actions avec étapes visibles ; empile les snapshots pour « Tout annuler ».
+async function executerEtVerifier(actions, pile) {
+  const bloc = ajouter(el("div", { className: "etapes-mini" }));
+  const bilan = [];
+  for (const a of actions) {
+    const desc = await decrire(a);
+    const ligne = el("p", { className: "dim", textContent: `→ ${desc}` });
+    bloc.append(ligne);
+    try {
+      pile.push(...[].concat(await appliquerAction(a)));
+      const ok = await verifierAction(a);
+      ligne.textContent = `${ok ? "✓" : "⚠"} ${desc}${ok ? "" : " — écrit mais non vérifié (formule en erreur ?)"}`;
+      bilan.push({ ok, desc });
+    } catch (e) {
+      ligne.textContent = `✗ ${desc} — ${e.message}`;
+      bilan.push({ ok: false, desc: `${desc} (${e.message})` });
+    }
+  }
+  return bilan;
+}
+
+// Bouton de retour en arrière : restaure les snapshots dans l'ORDRE INVERSE
+// (deux actions sur la même cellule → on retombe sur la vraie valeur d'origine).
+function avecAnnulation(c, faits, label = "Annuler") {
+  const annuler = btn(label, async () => {
     annuler.disabled = true;
-    for (const f of faits) await classeur.restaurerAdresse(f.adresse, f.snap).catch(() => {});
-    dire("Retour en arrière : formules, valeurs et couleurs restaurées.");
+    let echecs = 0;
+    for (const f of [...faits].reverse()) {
+      try { await classeur.restaurerAdresse(f.adresse, f.snap); } catch { echecs++; }
+    }
+    dire(echecs ? `${echecs} restauration(s) ont échoué — vérifie le tableau.`
+                : "Retour en arrière : formules, valeurs et couleurs restaurées.");
   }, "discret");
   c.append(annuler);
+}
+
+// ---------- Boucle agent ----------
+// observe → propose → confirmation → exécute → vérifie → itère (max 5).
+const TOURS_MAX = 5;
+
+// Relit le planning sans rien corriger : l'IA raisonne sur l'état réel, pas sur un souvenir.
+async function relirePlanning() {
+  const d = await classeur.lire().catch(() => null);
+  if (d) resultat = analyser(d.entetes, d.lignes, new Date());
+  return resultat;
+}
+
+const formaterJournal = (j) => j.length ? "\nJournal de la mission :\n" + j.map((e) =>
+  `Étape ${e.tour} : ` + (e.bilan.map((b) => `${b.ok ? "ok" : "ÉCHEC"} ${b.desc}`).join(" ; ") || "aucune action") +
+  (e.refusees ? ` ; ${e.refusees} action(s) refusée(s) par les garde-fous` : "")).join("\n") : "";
+
+function finir(reponse, pile) {
+  if (reponse) dire(reponse.replace(/\*\*/g, ""));
+  if (!pile.length) return;
+  const c = carte({ ton: "info", titre: `${pile.length} modification${pile.length > 1 ? "s" : ""} faite${pile.length > 1 ? "s" : ""} pendant cette mission`, compacte: true });
+  ajouter(c);
+  avecAnnulation(c, pile, "Tout annuler");
+}
+
+async function mission(demande) {
+  const journal = [], pile = [];
+  let attente = ajouter(el("p", { className: "reflexion", textContent: "En attente…" }));
+  for (let tour = 1; tour <= TOURS_MAX; tour++) {
+    const frais = await relirePlanning();
+    if (!frais?.kpi) { attente.remove(); return dire("Impossible de relire le planning — la feuille « Planning_Livraisons » est-elle ouverte ?", "erreur"); }
+    const r = await demanderEnFile(() => {
+      attente.textContent = `Réflexion… (étape ${tour}/${TOURS_MAX})`;
+      return demander(demande, contexte(frais, classeur) + ctxSelection() + formaterJournal(journal), reglages.cle, reglages.modele);
+    });
+    attente.remove();
+    const { valides, refusees } = validerActions(r.actions);
+    if (refusees.length) dire(`${refusees.length} action(s) proposée(s) par l'IA refusée(s) : non autorisée(s) ou invalide(s).`);
+    if (!valides.length && !refusees.length) {
+      finir(r.reponse, pile);
+      if (resultat?.kpi && !carteCouleurSiBesoin(demande) && !carteEcritureSiBesoin(demande)) repondreStyle(demande.toLowerCase());
+      return;
+    }
+    if (valides.length) {
+      if (!(await confirmerActions(valides))) return finir("Mission arrêtée.", pile);
+      const bilan = await executerEtVerifier(valides, pile);
+      journal.push({ tour, bilan, refusees: refusees.length });
+      if (r.termine && !refusees.length && bilan.every((b) => b.ok)) return finir(r.reponse, pile);
+    } else {
+      journal.push({ tour, bilan: [], refusees: refusees.length });
+      if (r.termine) return finir(r.reponse, pile);
+    }
+    attente = ajouter(el("p", { className: "reflexion", textContent: "Réflexion…" }));
+  }
+  return finir("J'ai fait 5 étapes sans tout terminer — vérifie le résultat.", pile);
 }
 
 // ---------- Carte « colorer la sélection » ----------
@@ -433,7 +518,7 @@ function carteCouleurSiBesoin(q) {
       if (!/^#[0-9A-Fa-f]{6}$/.test(fond)) { champ.focus(); return dire(`« ${champ.value} » n'est pas une couleur reconnue — essaie un nom (bleu, rouge…) ou un code #AABBCC.`); }
       try {
         const faits = await classeur.colorerPlage(plage, { fond, encre: fond === "#262626" ? "#FFFFFF" : undefined });
-        terminer(c, `${plage} coloré${fond in Object.values(COULEURS) ? "" : ` en ${fond}`}.`);
+        terminer(c, `${plage} coloré en ${fond}.`);
         avecAnnulation(c, faits);
       } catch (e) {
         dire(`Je n'ai pas pu colorer ${plage} (${e.message}).`, "erreur");
@@ -537,28 +622,18 @@ async function repondre(question) {
   dire(question, "moi");
   if (selectionLibre) dire(`↳ avec la sélection ${selectionLibre.adresse}`, "dim");
   const guidee = reponseGuidee(question);
-  if (resultat?.kpi && repondreStyle(question.toLowerCase())) return;
   if (!reglages.cle) {
+    // Sans IA : filet déterministe uniquement (cartes prêtes + réponses guidées).
     if (carteCouleurSiBesoin(question) || carteEcritureSiBesoin(question)) return;
+    if (resultat?.kpi && repondreStyle(question.toLowerCase())) return;
     if (guidee) return void dire(guidee);
     const p = dire("Pour répondre aux questions libres, active l'IA dans les réglages. Sans IA, essaie les suggestions ci-dessous.");
     return void p.append(" ", el("button", { type: "button", className: "lien", textContent: "Ouvrir les réglages", onclick: ouvrirReglages }));
   }
   if (!resultat?.kpi) return void dire("Lance d'abord l'analyse avec le bouton en haut.");
-  const attente = ajouter(el("p", { className: "reflexion", textContent: "En attente…" }));
   try {
-    const { reponse: propre, actions } = await demanderEnFile(() => {
-      attente.textContent = "Réflexion…";
-      return demander(question, contexte(resultat) + ctxSelection(), reglages.cle, reglages.modele);
-    });
-    attente.replaceWith(el("p", { className: "msg", textContent: propre.replace(/\*\*/g, "") }));
-    // Le schéma garantit la forme, pas le fond : chaque action est validée ici.
-    const { valides, refusees } = validerActions(actions);
-    if (refusees.length) dire(`${refusees.length} action(s) proposée(s) par l'IA refusée(s) : non autorisée(s) ou invalide(s).`);
-    if (valides.length) ajouter(carteActionIA(valides));
-    else if (!carteCouleurSiBesoin(question)) carteEcritureSiBesoin(question);
+    await mission(question); // l'IA voit la demande en premier : pas d'interception par mots-clés
   } catch (e) {
-    attente.remove();
     dire(`IA indisponible : ${e.message}.${guidee ? ` ${guidee}` : ""}`, guidee ? "" : "erreur");
   }
 }

@@ -46,6 +46,7 @@ function afficher(v, col) {
 export class ClasseurDemo {
   constructor(conteneur, maintenant = new Date()) {
     this.el = conteneur;
+    this.entetes = ENTETES;
     this.lignes = donnees(maintenant);
     this.marques = new Map();
     this.extras = new Map(); // cellules écrites en dessous du tableau
@@ -58,8 +59,20 @@ export class ClasseurDemo {
     return { entetes: [...ENTETES], lignes: this.lignes.map((l) => [...l]) };
   }
 
+  lettreCol(i) { return lettre(i); }
+
+  formulesActives() {
+    const dans = [];
+    this.lignes.forEach((r, i) => r.forEach((v, j) => {
+      if (typeof v === "string" && v.startsWith("=")) dans.push(`${lettre(j)}${i + 2} → ${v}`);
+    }));
+    return dans;
+  }
+
+  // null si la colonne est inconnue : sinon indexOf(-1) viserait la colonne « @ ».
   adresse(ligne, col) {
-    return lettre(ENTETES.indexOf(col)) + ligne;
+    const i = ENTETES.indexOf(col);
+    return i < 0 ? null : lettre(i) + ligne;
   }
 
   async ecrire(ligne, col, valeur) {
@@ -85,7 +98,8 @@ export class ClasseurDemo {
     const ligne = parseInt(adresse.slice(1), 10) - 2;
     const s = this.styles.get(adresse) ?? {};
     return { adresse, formule: ligne < this.lignes.length ? this.lignes[ligne][j] : this.extras.get(adresse),
-             fond: s.fond, encre: s.encre, gras: s.gras };
+             valeur: ligne < this.lignes.length ? this.lignes[ligne][j] : this.extras.get(adresse),
+             erreur: false, fond: s.fond, encre: s.encre, gras: s.gras };
   }
 
   async ecrireAdresse(adresse, valeur) {
