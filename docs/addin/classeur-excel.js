@@ -176,6 +176,74 @@ export class ClasseurExcel {
     });
   }
 
+  // ----- Actions sans retour en arrière (pas de snapshot possible) -----
+  async trier(plage, cleColonne, decroissant) {
+    return Excel.run(async (ctx) => {
+      ctx.workbook.worksheets.getItem(FEUILLE).getRange(plage)
+         .sort.apply([{ key: cleColonne, ascending: !decroissant }], false);
+      await ctx.sync();
+      return [];
+    });
+  }
+
+  async tableau(plage, nom) {
+    return Excel.run(async (ctx) => {
+      const t = ctx.workbook.worksheets.getItem(FEUILLE).tables.add(plage, true);
+      if (nom) t.name = String(nom).replace(/\W/g, "_").slice(0, 50);
+      await ctx.sync();
+      return [];
+    });
+  }
+
+  async validerListe(plage, choix) {
+    return Excel.run(async (ctx) => {
+      ctx.workbook.worksheets.getItem(FEUILLE).getRange(plage)
+         .dataValidation.rule = { list: { inCellDropDown: true, source: choix } };
+      await ctx.sync();
+      return [];
+    });
+  }
+
+  async filtrer(plage, cleColonne, valeurs) {
+    return Excel.run(async (ctx) => {
+      ctx.workbook.worksheets.getItem(FEUILLE).getRange(plage).autoFilter
+         .apply(ctx.workbook.worksheets.getItem(FEUILLE).getRange(plage), cleColonne,
+                { filterOn: Excel.FilterOn.values, values: valeurs });
+      await ctx.sync();
+      return [];
+    });
+  }
+
+  async commenter(adresse, texte) {
+    return Excel.run(async (ctx) => {
+      ctx.workbook.comments.add(ctx.workbook.worksheets.getItem(FEUILLE).getRange(adresse), texte);
+      await ctx.sync();
+      return [];
+    });
+  }
+
+  async grapher(plage, variante, titre) {
+    const TYPES = { colonnes: Excel.ChartType.columnClustered, barres: Excel.ChartType.barClustered,
+                    lignes: Excel.ChartType.line, secteurs: Excel.ChartType.pie };
+    return Excel.run(async (ctx) => {
+      const ws = ctx.workbook.worksheets.getItem(FEUILLE);
+      const g = ws.charts.add(TYPES[variante] ?? Excel.ChartType.columnClustered, ws.getRange(plage), "Auto");
+      if (titre) { g.title.text = String(titre); g.title.visible = true; }
+      await ctx.sync();
+      return [];
+    });
+  }
+
+  async figer(lignes, colonnes) {
+    return Excel.run(async (ctx) => {
+      const fp = ctx.workbook.worksheets.getItem(FEUILLE).freezePanes;
+      if (lignes) fp.freezeRows(lignes);
+      if (colonnes) fp.freezeColumns(colonnes);
+      await ctx.sync();
+      return [];
+    });
+  }
+
   // Lecture ponctuelle de la sélection courante (bouton « Joindre la sélection »).
   async lireSelection() {
     return Excel.run(async (ctx) => {

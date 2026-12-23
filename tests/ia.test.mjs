@@ -35,11 +35,11 @@ test("clé refusée : pas de nouvelle tentative", async () => {
   assert.equal(n, 1);
 });
 
-test("gemini-3 : réflexion limitée (LOW) + sortie JSON garantie envoyées à l'API", async () => {
+test("gemini-3 : réflexion MEDIUM + sortie JSON garantie envoyées à l'API", async () => {
   let corps;
   globalThis.fetch = async (url, opts) => { corps = JSON.parse(opts.body); return reponse(200, "OK"); };
   await demander("q", "ctx", "cle", "gemini-3.8-flash");
-  assert.equal(corps.generationConfig.thinkingConfig.thinkingLevel, "LOW");
+  assert.equal(corps.generationConfig.thinkingConfig.thinkingLevel, "MEDIUM");
   assert.equal(corps.generationConfig.responseMimeType, "application/json");
   assert.ok(corps.generationConfig.responseSchema);
 });
@@ -124,4 +124,20 @@ test("contournements des garde-fous : tous refusés", () => {
   assert.ok(!actionValide({ type: "formule", adresse: "F31:I38", formule: "=SOMME(A1:A2)" }));
   // formule ne cible jamais une plage
   assert.ok(!actionValide({ type: "formule", plage: "A1:A5", formule: "=1" }));
+});
+
+test("actionValide : nouveaux types (tri, tableau, validation, commentaire, graphique, filtre, figer)", () => {
+  assert.ok(actionValide({ type: "tri", plage: "A2:I16", colonne: "Statut", sens: "décroissant" }));
+  assert.ok(actionValide({ type: "tableau", plage: "A1:I16", nom: "Planning" }));
+  assert.ok(actionValide({ type: "validation", plage: "F2:F16", choix: "Planifié;En cours;Retard;Livré;Litige" }));
+  assert.ok(actionValide({ type: "commentaire", adresse: "F3", texte: "À vérifier" }));
+  assert.ok(actionValide({ type: "graphique", plage: "A1:B10", variante: "colonnes", titre: "Retards" }));
+  assert.ok(actionValide({ type: "filtre", plage: "A1:I16", colonne: "Statut", choix: "Retard;Litige" }));
+  assert.ok(actionValide({ type: "figer", lignes: 1, colonnes: 0 }));
+  // limites
+  assert.ok(!actionValide({ type: "graphique", plage: "A1:B10", variante: "radar" }));
+  assert.ok(!actionValide({ type: "figer", lignes: 99, colonnes: 0 }));
+  assert.ok(!actionValide({ type: "validation", plage: "F2:F16", choix: "" }));
+  assert.ok(!actionValide({ type: "tri", plage: "A2:I16" }));          // colonne obligatoire
+  assert.ok(!actionValide({ type: "commentaire", adresse: "F3" }));   // texte obligatoire
 });

@@ -159,6 +159,36 @@ export class ClasseurDemo {
     return faits;
   }
 
+  // ----- Actions sans retour en arrière : en démo, seuls tri/filtre/commentaire ont un effet visible -----
+  async trier(plage, cleColonne, decroissant) {
+    const col = this._plageAdresses(plage)[0].charCodeAt(0) - 65 + cleColonne;
+    const sens = decroissant ? -1 : 1;
+    this.lignes.sort((a, b) => (typeof a[col] === "number" && typeof b[col] === "number"
+      ? (a[col] - b[col]) * sens : String(a[col]).localeCompare(String(b[col]), "fr") * sens));
+    this.rendre();
+    return [];
+  }
+
+  async filtrer(plage, cleColonne, valeurs) {
+    const col = this._plageAdresses(plage)[0].charCodeAt(0) - 65 + cleColonne;
+    this.filtre = { col, garder: new Set(valeurs.map((v) => String(v).trim())) };
+    this.rendre();
+    return [];
+  }
+
+  async commenter(adresse, texte) {
+    this.marques.set(adresse, "commentaire");
+    this.commentaires = this.commentaires ?? new Map();
+    this.commentaires.set(adresse, texte);
+    this.rendre();
+    return [];
+  }
+
+  async tableau() { return []; }
+  async validerListe() { return []; }
+  async figer() { return []; }
+  async grapher() { throw new Error("les graphiques ne sont pas disponibles dans la démo"); }
+
   async lireSelection() {
     if (!this.selection) return null;
     const j = this.selection.charCodeAt(0) - 65;
@@ -192,6 +222,7 @@ export class ClasseurDemo {
     const total = Math.max(this.lignes.length + 6, 22);
     for (let i = 0; i < total - 1; i++) {
       const ligne = i + 2, valeurs = this.lignes[i] ?? [];
+      if (this.filtre && i < this.lignes.length && !this.filtre.garder.has(String(valeurs[this.filtre.col]).trim())) continue;
       const tr = corps.insertRow();
       const statut = String(valeurs[5] ?? "").trim();
       if (statut) tr.dataset.statut = statut;

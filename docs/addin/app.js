@@ -268,6 +268,9 @@ const ACTIONS = [
   { label: "Améliorer le tableau", desc: "Couleurs des statuts, colonnes ajustées", run: () => repondre("améliore le tableau") },
   { label: "Préparer un message client", desc: "Pour le retard le plus urgent", run: messageRetard },
   { label: "Réglages de l'IA", desc: "Clé Gemini, modèle", run: () => ouvrirReglages() },
+  { label: () => (autonome ? "Mode autonome : activé" : "Mode autonome : désactivé"),
+    desc: "L'IA enchaîne sans te demander à chaque étape (« Tout annuler » reste dispo)",
+    run: () => { autonome = !autonome; dire(autonome ? "Mode autonome activé : je n'afficherai plus de carte de confirmation, juste « Tout annuler » à la fin." : "Mode autonome désactivé : je te demanderai avant chaque modification."); } },
 ];
 const COMMANDES = ["resume", "retards", "transporteur", "style", "analyse"].map((c) => ({
   label: `/${c}`,
@@ -291,7 +294,7 @@ function montrerMenu(items) {
   menu.replaceChildren(...items.map((it) => el("button", {
     type: "button", className: "menu-item",
     onclick: () => { fermeMenu(); $("#question").value = ""; it.run(); },
-  }, el("span", { textContent: it.label }), it.desc ? el("small", { textContent: it.desc }) : null)));
+  }, el("span", { textContent: typeof it.label === "function" ? it.label() : it.label }), it.desc ? el("small", { textContent: it.desc }) : null)));
   menu.hidden = false;
   $("#btn-plus").setAttribute("aria-expanded", "true");
   const clic = (e) => {
@@ -347,20 +350,53 @@ async function envoyerSelection(event) {
 }
 
 // ---------- Actions proposées par l'IA ----------
+// Index de colonne relatif à la plage, pour tri/filtre (0 = 1re colonne de la plage).
+function cleColonne(plage, colonne) {
+  const num = (c) => [...c].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
+  const debut = num(plage.split(":")[0].match(/^[A-Z]+/i)?.[0] ?? "") - 1;
+  const abs = (classeur.origine?.col ?? 0) + classeur.entetes.indexOf(colonne);
+  const cle = abs - debut;
+  if (!Number.isFinite(cle) || cle < 0 || classeur.entetes.indexOf(colonne) < 0) {
+    throw new Error(`colonne « ${colonne} » hors de la plage ${plage}`);
+  }
+  return cle;
+}
+
 // Une action couleur/plage renvoie plusieurs snapshots (un par cellule) : on aplatit.
 async function appliquerAction(a) {
-  if (a.type === "couleur") return classeur.colorerPlage(a.plage, a);
-  if (a.plage) return classeur.ecrirePlage(a.plage, a.valeur); // écrire la même valeur partout
-  const adresse = a.adresse ?? classeur.adresse(a.ligne, a.colonne);
-  if (!adresse) throw new Error(`colonne « ${a.colonne} » introuvable dans le tableau`);
-  const avant = await classeur.ecrireAdresse(adresse, a.type === "formule" ? a.formule : a.valeur);
-  return { adresse, snap: avant };
+  switch (a.type) {
+    case "couleur": return classeur.colorerPlage(a.plage, a);
+    case "ecrire": {
+      if (a.plage) return classeur.ecrirePlage(a.plage, a.valeur);
+      const adresse = a.adresse ?? classeur.adresse(a.ligne, a.colonne);
+      if (!adresse) throw new Error(`colonne « ${a.colonne} » introuvable dans le tableau`);
+      return { adresse, snap: await classeur.ecrireAdresse(adresse, a.valeur) };
+    }
+    case "formule": {
+      const adresse = a.adresse ?? classeur.adresse(a.ligne, a.colonne);
+      if (!adresse) throw new Error(`colonne « ${a.colonne} » introuvable dans le tableau`);
+      return { adresse, snap: await classeur.ecrireAdresse(adresse, a.formule) };
+    }
+    case "tri": return classeur.trier(a.plage, cleColonne(a.plage, a.colonne), /d/i.test(a.sens ?? ""));
+    case "filtre": return classeur.filtrer(a.plage, cleColonne(a.plage, a.colonne), String(a.choix).split(";"));
+    case "tableau": return classeur.tableau(a.plage, a.nom);
+    case "validation": return classeur.validerListe(a.plage, a.choix);
+    case "commentaire": {
+      const adresse = a.adresse ?? classeur.adresse(a.ligne, a.colonne);
+      if (!adresse) throw new Error(`colonne « ${a.colonne} » introuvable dans le tableau`);
+      return classeur.commenter(adresse, a.texte);
+    }
+    case "graphique": return classeur.grapher(a.plage, a.variante, a.titre);
+    case "figer": return classeur.figer(a.lignes, a.colonnes);
+    default: throw new Error(`action « ${a.type} » inconnue`);
+  }
 }
 
 // Relit ce qu'on vient d'écrire : écriture enregistrée ≠ écriture vérifiée.
 // valueTypes « Error » = formule bien écrite mais affichée #NAME?/#REF!.
+// Seules les écritures de cellule sont vérifiables en relecture.
 async function verifierAction(a) {
-  if (a.type === "couleur" || a.plage) return true;
+  if (!["ecrire", "formule"].includes(a.type) || a.plage) return true;
   const adresse = a.adresse ?? classeur.adresse(a.ligne, a.colonne);
   if (!adresse) return false;
   const lu = await classeur.lireAdresse(adresse);
@@ -368,21 +404,38 @@ async function verifierAction(a) {
   return String(lu.formule) === String(a.type === "formule" ? a.formule : a.valeur);
 }
 
+const NON_ANNULABLE = new Set(["tri", "filtre", "tableau", "commentaire", "graphique", "figer"]);
+
 // La carte dit toujours la VÉRITÉ (cible : « ancien » → « nouveau ») ;
 // l'explication de l'IA est affichée en dessous, jamais à la place.
 async function decrire(a) {
-  const ou = a.adresse ?? a.plage ?? classeur.adresse(a.ligne, a.colonne) ?? `ligne ${a.ligne} (${a.colonne})`;
+  const ou = a.adresse ?? classeur.adresse(a.ligne, a.colonne) ?? `ligne ${a.ligne} (${a.colonne})`;
   let verite;
-  if (a.type === "couleur") {
-    verite = `${a.plage} : colorer le fond en ${a.fond ?? "—"}${a.encre ? `, texte ${a.encre}` : ""}${a.gras !== undefined ? `, gras ${a.gras ? "oui" : "non"}` : ""}`;
-  } else if (a.plage) {
-    verite = `${a.plage} : écrire « ${a.valeur} » dans chaque cellule`;
-  } else {
-    const lu = await classeur.lireAdresse(ou).catch(() => null);
-    const avant = lu && lu.formule !== undefined && lu.formule !== "" ? `« ${lu.formule} »` : "(vide)";
-    verite = `${ou} : ${avant} → ${a.type === "formule" ? `formule ${a.formule}` : `« ${a.valeur} »`}`;
+  switch (a.type) {
+    case "couleur":
+      verite = `${a.plage} : colorer le fond en ${a.fond ?? "—"}${a.encre ? `, texte ${a.encre}` : ""}${a.gras !== undefined ? `, gras ${a.gras ? "oui" : "non"}` : ""}`;
+      break;
+    case "tri": verite = `${a.plage} : trier par « ${a.colonne} » (${a.sens ?? "croissant"})`; break;
+    case "filtre": verite = `${a.plage} : filtrer « ${a.colonne} » = ${a.choix}`; break;
+    case "tableau": verite = `${a.plage} : transformer en tableau Excel${a.nom ? ` nommé « ${a.nom} »` : ""}`; break;
+    case "validation": verite = `${a.plage} : liste déroulante [${a.choix}]`; break;
+    case "commentaire": verite = `${ou} : commentaire « ${a.texte} »`; break;
+    case "graphique": verite = `graphique ${a.variante ?? "colonnes"} sur ${a.plage}${a.titre ? ` (« ${a.titre} »)` : ""}`; break;
+    case "figer": verite = `figer ${a.lignes} ligne(s) et ${a.colonnes} colonne(s)`; break;
+    case "ecrire":
+      verite = a.plage ? `${a.plage} : écrire « ${a.valeur} » dans chaque cellule` : await decrireCellule(ou, `« ${a.valeur} »`);
+      break;
+    case "formule": verite = await decrireCellule(ou, `formule ${a.formule}`); break;
+    default: verite = `${ou} : ${a.type}`;
   }
-  return a.explication ? `${verite} — ${a.explication}` : verite;
+  const suite = `${verite}${NON_ANNULABLE.has(a.type) ? " — non annulable" : ""}`;
+  return a.explication ? `${suite} — ${a.explication}` : suite;
+}
+
+async function decrireCellule(ou, apres) {
+  const lu = await classeur.lireAdresse(ou).catch(() => null);
+  const avant = lu && lu.formule !== undefined && lu.formule !== "" ? `« ${lu.formule} »` : "(vide)";
+  return `${ou} : ${avant} → ${apres}`;
 }
 
 // Carte de confirmation, comme sur Devin : rien n'est écrit sans un clic.
@@ -442,6 +495,8 @@ function avecAnnulation(c, faits, label = "Annuler") {
 // ---------- Boucle agent ----------
 // observe → propose → confirmation → exécute → vérifie → itère (max 5).
 const TOURS_MAX = 5;
+let autonome = false;                 // désactivé par défaut : rien sans confirmation
+const historique = [];                // mémoire courte : derniers échanges
 
 // Relit le planning sans rien corriger : l'IA raisonne sur l'état réel, pas sur un souvenir.
 async function relirePlanning() {
@@ -454,8 +509,12 @@ const formaterJournal = (j) => j.length ? "\nJournal de la mission :\n" + j.map(
   `Étape ${e.tour} : ` + (e.bilan.map((b) => `${b.ok ? "ok" : "ÉCHEC"} ${b.desc}`).join(" ; ") || "aucune action") +
   (e.refusees ? ` ; ${e.refusees} action(s) refusée(s) par les garde-fous` : "")).join("\n") : "";
 
-function finir(reponse, pile) {
+const memoire = () => historique.length ? "\nÉchanges récents :\n" +
+  historique.slice(-6).map((e) => `« ${e.q} » → ${e.r}`).join("\n") : "";
+
+function finir(reponse, pile, demande) {
   if (reponse) dire(reponse.replace(/\*\*/g, ""));
+  if (demande) historique.push({ q: demande, r: (reponse ?? "").slice(0, 150) + (pile.length ? ` (${pile.length} modif. appliquées)` : "") });
   if (!pile.length) return;
   const c = carte({ ton: "info", titre: `${pile.length} modification${pile.length > 1 ? "s" : ""} faite${pile.length > 1 ? "s" : ""} pendant cette mission`, compacte: true });
   ajouter(c);
@@ -470,28 +529,25 @@ async function mission(demande) {
     if (!frais?.kpi) { attente.remove(); return dire("Impossible de relire le planning — la feuille « Planning_Livraisons » est-elle ouverte ?", "erreur"); }
     const r = await demanderEnFile(() => {
       attente.textContent = `Réflexion… (étape ${tour}/${TOURS_MAX})`;
-      return demander(demande, contexte(frais, classeur) + ctxSelection() + formaterJournal(journal), reglages.cle, reglages.modele);
+      return demander(demande, contexte(frais, classeur) + ctxSelection() + memoire() + formaterJournal(journal), reglages.cle, reglages.modele);
     });
     attente.remove();
     const { valides, refusees } = validerActions(r.actions);
     if (refusees.length) dire(`${refusees.length} action(s) proposée(s) par l'IA refusée(s) : non autorisée(s) ou invalide(s).`);
-    if (!valides.length && !refusees.length) {
-      finir(r.reponse, pile);
-      if (resultat?.kpi && !carteCouleurSiBesoin(demande) && !carteEcritureSiBesoin(demande)) repondreStyle(demande.toLowerCase());
-      return;
-    }
+    if (!valides.length && !refusees.length) return finir(r.reponse, pile, demande);
     if (valides.length) {
-      if (!(await confirmerActions(valides))) return finir("Mission arrêtée.", pile);
+      // Mode autonome : pas de carte de confirmation — tout est exécuté puis affiché avec « Tout annuler ».
+      if (!autonome && !(await confirmerActions(valides))) return finir("Mission arrêtée.", pile, demande);
       const bilan = await executerEtVerifier(valides, pile);
       journal.push({ tour, bilan, refusees: refusees.length });
-      if (r.termine && !refusees.length && bilan.every((b) => b.ok)) return finir(r.reponse, pile);
+      if (r.termine && !refusees.length && bilan.every((b) => b.ok)) return finir(r.reponse, pile, demande);
     } else {
       journal.push({ tour, bilan: [], refusees: refusees.length });
-      if (r.termine) return finir(r.reponse, pile);
+      if (r.termine) return finir(r.reponse, pile, demande);
     }
     attente = ajouter(el("p", { className: "reflexion", textContent: "Réflexion…" }));
   }
-  return finir("J'ai fait 5 étapes sans tout terminer — vérifie le résultat.", pile);
+  return finir("J'ai fait 5 étapes sans tout terminer — vérifie le résultat.", pile, demande);
 }
 
 // ---------- Carte « colorer la sélection » ----------
