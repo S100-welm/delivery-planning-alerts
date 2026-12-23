@@ -1,36 +1,36 @@
-# Revue complète — Assistant Excel (re-revue après corrections)
+# Revue complète — Assistant Excel (3e revue après corrections)
 
-**Objectif** : vérifier que les points de la revue précédente sont corrigés, et valider
-le passage à un assistant **générique** (n'importe quel tableau, pas seulement le planning).
+**Objectif** : vérifier les corrections de la 2e revue, et valider l'assistant générique.
 
-Corrections appliquées depuis la dernière revue :
+Corrections appliquées depuis la 2e revue :
 
-- Snapshots + actions épinglés sur la feuille lue (`getItem(nom)`) : « Tout annuler »
-  et les écritures ne tombent plus sur la mauvaise feuille si l'utilisateur change d'onglet.
-- `filtre` : `ws.autoFilter.apply(...)` (l'autoFilter est sur la feuille). `validation` :
-  source en virgules (`a;b;c` → `a,b,c`). `tri` : sous-plage sans en-têtes si la 1re ligne = entêtes.
-- `feuille` : chaque cellule du `contenu` passe le filtre anti-formules.
-- Corrections automatiques : carte de confirmation + « Annuler » (snapshots), plus d'écriture silencieuse.
-- Tout est annulable : `{ adresse, snap }` pour les cellules, `{ defaire }` pour tri, filtre,
-  tableau (convertToRange), commentaire, graphique, figer, validation, feuille (delete).
-- Mode autonome : n'écrase jamais une cellule contenant une formule (refusée avec raison).
-- try/finally dans `mission()` : la pile « Tout annuler » s'affiche même si l'étape 2 plante.
-- Contexte unique `contexte(t, resultat)` : vrais n° de lignes Excel, `range.text` (dates lisibles),
-  autres feuilles listées, troncature > 200 lignes signalée. `ligne`+`colonne` retirés du schéma.
-- Prompt : assistant Excel généraliste (déduit le sujet), détaille si analyse demandée.
-- `ecrire` écrit via `.values` (texte) : « +33… », « - à rappeler » OK ; seul « = » est refusé.
-  `Tableau1[Col]` autorisé (seules les réfs `[nom]Feuille!` sont bloquées).
-- Limite de 200 cellules réservée à `ecrire`/`couleur`.
-- `lire()` : feuille vide détectée (getUsedRange renvoie A1), ligne de titre au-dessus des
-  en-têtes ignorée (≤1 cellule puis ligne pleine).
-- Réponse IA affichée une seule fois (narration par étape, fin via `finir`).
-- Démo : ligne 1 ne plante plus ; actions impossibles lèvent des erreurs explicites.
+- `trier` : sous-plage via `getOffsetRange(1,0).getResizedRange(-1,0)` (getResizedRange prend
+  des ÉCARTS — l'ancien code triait au-delà du tableau). Formats restaurés à l'annulation
+  (≤ 200 cellules), contenu restauré sur la plage complète via `restaurerPlage(plage, formulas, feuille)`.
+- `texte(v)` : préfixe ' pour les chaînes commençant par +, -, @ (sinon .values/.formulas les
+  parsent comme des formules). Appliqué à ecrire, ecrireAdresse, ecrirePlage, restaurerAdresse,
+  restaurerPlage, creerFeuille.
+- Feuille épinglée : chaque defaire capture `this.cible` au moment de l'action et cible
+  `getItem(feuille)` ; mission relit `lire(feuilleMission)` ; `surNouvelleFeuille` ignoré
+  pendant une mission ; les cartes refusent « Appliquer » si la feuille a changé.
+- `lire()` : feuille vide vide le contexte (cible/entetes/t), détection d'en-têtes par
+  « 1re ligne pleine suivie d'une ligne pleine » (2 colonnes, ligne vide), doublons de
+  colonnes suffixés « (2) », `t.formules` (formules renvoyées à l'IA).
+- `commenter` : defaire utilisait le mauvais contexte — corrigé.
+- `validerListe` : l'ancienne règle est capturée et restaurée à l'annulation.
+- « Marquer en retard », renumérotation et « Améliorer le tableau » sont annulables ;
+  mettreEnForme capture les règles MFC existantes, corrige le décalage (titres inclus,
+  dernière ligne manquante).
+- Mode autonome : `plageAFormule` refuse aussi une écriture de plage sur des formules.
+- Cartes : vrais n° de lignes Excel (numLigne), sériels de dates formatés, cartes d'alerte
+  affichées AVANT la carte de corrections.
+- Démo : titres stylables (data-cellule ligne 1), plageAFormule implémenté.
+- `verifierAction` accepte le texte échappé par '.
 
-Reste à faire (partie 3 de la revue) : `profil.js` (analyse générique sans clé) et
-`propositions` cliquables de l'IA.
+Reste (partie 3) : `profil.js` + `propositions` cliquables.
 
-**Points à re-vérifier** : sécurité (contournements), API Office.js réelles utilisées
-dans les `defaire`, généralisation correcte, et tout nouveau bug introduit.
+**Points à re-vérifier** : API Office.js réelles (unfreeze, comments.getItem, autoFilter,
+dataValidation.rule restore, conditionalFormats snapshot), contournements restants.
 
 ---
 
@@ -379,6 +379,8 @@ export function contexte(t, resultat) {
       `KPI : ${k.total} livraisons, ${k.livrees} livrées, ${k.retards} en retard, ${k.litiges} litiges, ponctualité ${k.otd ?? "n/a"} %.`,
       `Points détectés : ${resultat.problemes.map((p) => `${p.type} ligne ${p.ligne} (${p.id ?? "?"})`).join(", ") || "aucun"}.`);
   }
+  if (t.formules?.length) blocs.push(
+    `Cellules avec formule : ${t.formules.slice(0, 20).join(" ; ")}${t.formules.length > 20 ? ` … +${t.formules.length - 20} autres` : ""}.`);
   blocs.push(
     `Feuille : ${t.feuille}. Autres feuilles : ${(t.autres ?? []).join(", ") || "aucune"}.`,
     `Colonnes : ${(t.textes?.[0] ?? []).map((e, i) => `${t.lettres[i]}=${e}`).join(" ; ")}.`,
@@ -611,7 +613,7 @@ async function appeler(modele, question, ctx, cle, pieces = [], niveau = "precis
 ```js
 // Volet « Assistant Planning » : analyse en direct, cartes de décision, questions.
 /* global Office, Excel */
-import { analyser, formatDate, messageClient, prochainId } from "./regles.js";
+import { analyser, excelVersDate, formatDate, messageClient, prochainId } from "./regles.js";
 import { ClasseurDemo } from "./classeur-demo.js";
 import { ClasseurExcel } from "./classeur-excel.js";
 import { contexte, demander, demanderEnFile, validerActions, raisonsRefus, reglages } from "./ia.js";
@@ -662,13 +664,17 @@ async function lancerAnalyse() {
       return;
     }
     resultat = analyser(donnees.entetes, donnees.lignes, new Date());
-    if (resultat.erreur) return void dire(resultat.erreur, "erreur");
+    if (resultat.erreur) return void dire(
+      `J'ai lu le tableau (${donnees.lignes.length} ligne(s)) — ce n'est pas un planning de livraisons, mais tu peux me poser des questions ou me demander d'écrire dedans.`);
 
     const cartes = resultat.problemes.filter((p) => p.type !== "H2");
     const resume = el("p", { className: "msg" }, "J'ai lu ", el("strong", { textContent: `${resultat.kpi.total} livraisons` }), ". ",
       cartes.length ? el("strong", { textContent: `${cartes.length} point${cartes.length > 1 ? "s" : ""}` }) : "Rien d'urgent",
       cartes.length ? (cartes.length > 1 ? " attendent ta décision." : " attend ta décision.") : " à signaler.");
     ajouter(resume);
+    // Les cartes d'alerte d'abord : une carte de correction en attente ne doit pas les masquer.
+    if (resultat.problemes.length) dire("Voici ce qui demande ton attention, du plus urgent au moins urgent :");
+    afficherCartes(resultat.problemes);
     // Les corrections ne partent plus toutes seules : carte de confirmation d'abord,
     // puis « Annuler » possible (snapshots par cellule), comme toute autre modification.
     if (resultat.corrections.length) {
@@ -676,8 +682,6 @@ async function lancerAnalyse() {
     } else {
       await corrigerEnDirect([]);
     }
-    if (resultat.problemes.length) dire("Voici ce qui demande ton attention, du plus urgent au moins urgent :");
-    afficherCartes(resultat.problemes);
   } catch (e) {
     fil.replaceChildren();
     dire(`Excel n'a pas répondu (${e.message}). Relance l'analyse avec le bouton en haut.`, "erreur");
@@ -687,18 +691,28 @@ async function lancerAnalyse() {
   }
 }
 
+// Vrai n° de ligne Excel pour les cartes : les livraisons numérotent en
+// « ligne de tableau » (en-tête = 1), pas en ligne Excel (titre éventuel + en-tête).
+const numLigne = (l) => (classeur?.origine?.ligne ?? 0) + l;
+
+// Un sériel Excel (46379.8125) affiché tel quel dans une carte serait incompréhensible.
+const afficherValeur = (v) =>
+  typeof v === "number" && v > 30000 && v < 80000 ? formatDate(excelVersDate(v)) : v;
+
 // Carte de confirmation des corrections auto : liste réelle cellule par cellule.
 function confirmerCorrections(corrections) {
   const lignes = corrections.slice(0, 8).map((c) =>
-    `${classeur.adresse(c.ligne, c.col) ?? `ligne ${c.ligne}`} : « ${c.avant} » → « ${c.apres} »`);
+    `${classeur.adresse(c.ligne, c.col) ?? `ligne ${numLigne(c.ligne)}`} : « ${afficherValeur(c.avant)} » → « ${afficherValeur(c.apres)} »`);
   const c = carte({ ton: "question", titre: `${corrections.length} correction${corrections.length > 1 ? "s" : ""} proposée${corrections.length > 1 ? "s" : ""}` },
     ...lignes.map((d) => el("p", { className: "dim", textContent: `• ${d}` })),
     corrections.length > 8 ? el("p", { className: "dim", textContent: `… et ${corrections.length - 8} autres` }) : null);
   ajouter(c);
+  const feuille = classeur.cible; // la proposition vise cette feuille, pas celle affichée plus tard
   return new Promise((res) => {
     const fermer = (ok, msg) => { terminer(c, msg); res(ok); };
     c.append(el("div", { className: "actions" },
       btn("Appliquer", () => {
+        if (classeur.cible !== feuille) { dire(`Tu as changé de feuille — cette proposition visait « ${feuille} ».`, "erreur"); return fermer(false); }
         c.querySelectorAll("button, input").forEach((b) => (b.disabled = true));
         res(true);
       }, "pri"),
@@ -791,8 +805,9 @@ function carteProbleme(p) {
       const actions = el("div", { className: "actions" }, btn("Préparer le message", () => preparerMessage(c, l), "pri"));
       if (l.Statut !== "Retard") {
         actions.append(btn("Marquer en retard", async () => {
-          terminer(c, `Statut de la ligne ${p.ligne} passé en « Retard ».`);
-          await ecrireEnDirect(p.ligne, "Statut", "Retard");
+          terminer(c, `Statut de la ligne ${numLigne(p.ligne)} passé en « Retard ».`);
+          const fait = await ecrireEnDirect(p.ligne, "Statut", "Retard");
+          if (fait) avecAnnulation(c, [fait]);
         }));
       }
       actions.append(voir(p), btn("Plus tard", () => c.remove(), "discret"));
@@ -814,10 +829,10 @@ function carteProbleme(p) {
       return carteDoublon(p);
     default: {
       const textes = {
-        VIDE: [`Ligne ${p.ligne} : ${LIBELLES[p.col] ?? p.col} manquant`, "Sans cette information, je ne peux pas suivre la livraison."],
-        EMAIL: [`Ligne ${p.ligne} : email incorrect`, `« ${l.Email_Contact} » n'est pas une adresse valide.`],
-        VALEUR: [`Ligne ${p.ligne} : ${LIBELLES[p.col] ?? p.col} inconnu`, `« ${l[p.col]} » ne fait pas partie des choix : ${p.info.choix?.join(", ")}.`],
-        DATE: [`Ligne ${p.ligne} : date illisible`, `« ${l["Date_Heure_Prévue"]} » : écris-la sous la forme 22/12/2026 14:30.`],
+        VIDE: [`Ligne ${numLigne(p.ligne)} : ${LIBELLES[p.col] ?? p.col} manquant`, "Sans cette information, je ne peux pas suivre la livraison."],
+        EMAIL: [`Ligne ${numLigne(p.ligne)} : email incorrect`, `« ${l.Email_Contact} » n'est pas une adresse valide.`],
+        VALEUR: [`Ligne ${numLigne(p.ligne)} : ${LIBELLES[p.col] ?? p.col} inconnu`, `« ${l[p.col]} » ne fait pas partie des choix : ${p.info.choix?.join(", ")}.`],
+        DATE: [`Ligne ${numLigne(p.ligne)} : date illisible`, `« ${l["Date_Heure_Prévue"]} » : écris-la sous la forme 22/12/2026 14:30.`],
       };
       const [titre, texte] = textes[p.type];
       return carte({ ton: "info", compacte: true, titre, texte }, el("div", { className: "actions" }, voir(p)));
@@ -834,16 +849,17 @@ function carteDoublon(p) {
     conseil ? el("small", { textContent: conseil }) : null);
   const c = carte({ ton: "question", titre: "Deux livraisons ont le même numéro",
     texte: `Les lignes ${p.info.lignes.join(" et ")} portent toutes ${p.info.lignes.length > 2 ? "" : "les deux "}${p.id}. Que veux-tu faire ?` },
-    choix("renumeroter", `Renuméroter la ligne ${p.ligne} en ${nouveau}`, "conseillé", true),
+    choix("renumeroter", `Renuméroter la ligne ${numLigne(p.ligne)} en ${nouveau}`, "conseillé", true),
     choix("laisser", "Laisser tel quel"),
     choix("autre", "Autre chose…"));
   c.append(el("div", { className: "actions" }, btn("Valider", async () => {
     const v = c.querySelector(`input[name="${nom}"]:checked`)?.value;
     if (v === "autre") return void $("#question").focus();
     if (v === "laisser") return terminer(c, "D'accord, je n'y touche pas.");
-    terminer(c, `Ligne ${p.ligne} renumérotée en ${nouveau}.`);
+    terminer(c, `Ligne ${numLigne(p.ligne)} renumérotée en ${nouveau}.`);
     resultat.livraisons.push({ "ID_Expédition": nouveau }); // pour que le prochain doublon prenne le numéro suivant
-    await ecrireEnDirect(p.ligne, "ID_Expédition", nouveau);
+    const fait = await ecrireEnDirect(p.ligne, "ID_Expédition", nouveau);
+    if (fait) avecAnnulation(c, [fait]);
   }, "pri"), voir(p)));
   return c;
 }
@@ -853,11 +869,13 @@ async function ecrireEnDirect(ligne, col, valeur) {
     await classeur.selectionner(ligne, col);
     await classeur.marquer(ligne, col, "live");
     await pause(PAUSE_MS);
-    await classeur.ecrire(ligne, col, valeur);
+    const fait = await classeur.ecrire(ligne, col, valeur);
     await classeur.marquer(ligne, col, "corrige");
     setTimeout(() => classeur.marquer(ligne, col, null).catch(() => {}), 1500);
+    return fait; // { adresse, snap } → le bouton « Annuler » de la carte
   } catch (e) {
     dire(`Je n'ai pas pu modifier ${classeur.adresse(ligne, col)} (${e.message}).`, "erreur");
+    return null;
   }
 }
 
@@ -1071,7 +1089,9 @@ async function verifierAction(a) {
   if (!["ecrire", "formule"].includes(a.type) || a.plage) return true;
   const lu = await classeur.lireAdresse(a.adresse);
   if (lu.erreur) return false;
-  return String(lu.formule) === String(a.type === "formule" ? a.formule : a.valeur);
+  const attendu = String(a.type === "formule" ? a.formule : a.valeur);
+  // Texte échappé par ' : Excel peut relire « +33 » ou « '+33 » — les deux sont acceptés.
+  return [lu.formule, lu.valeur].map(String).some((v) => v === attendu || v === `'${attendu}`);
 }
 
 // Tout est annulable désormais : cellules (snapshots) et structures ({ defaire }).
@@ -1117,10 +1137,12 @@ async function confirmerActions(actions) {
   const c = carte({ ton: "question", titre: `Modification${actions.length > 1 ? "s" : ""} proposée${actions.length > 1 ? "s" : ""}` },
     ...lignes.map((d) => el("p", { className: "dim", textContent: `• ${d}` })));
   ajouter(c);
+  const feuille = classeur.cible; // la proposition vise cette feuille, pas celle affichée plus tard
   return new Promise((res) => {
     const fermer = (ok, msg) => { terminer(c, msg); res(ok); };
     c.append(el("div", { className: "actions" },
       btn("Appliquer", () => {
+        if (classeur.cible !== feuille) { dire(`Tu as changé de feuille — cette proposition visait « ${feuille} ».`, "erreur"); return fermer(false); }
         c.querySelectorAll("button, input").forEach((b) => (b.disabled = true)); // anti double-clic
         res(true); // la carte reste visible pendant l'exécution, verrouillée
       }, "pri"),
@@ -1172,13 +1194,15 @@ function avecAnnulation(c, faits, label = "Annuler") {
 // observe → propose → confirmation → exécute → vérifie → itère (max 5).
 const TOURS_MAX = 5;
 let autonome = false;                 // désactivé par défaut : rien sans confirmation
+let enMission = false;                // un changement d'onglet pendant une mission est ignoré
 const historique = [];                // mémoire courte : derniers échanges
 
 // Relit le planning sans rien corriger : l'IA raisonne sur l'état réel, pas sur un souvenir.
+// nom = feuille épinglée (pendant une mission) ; sinon la feuille active.
 let brut = null; // dernier tableau lu, même si ce n'est pas un planning
 
-async function relirePlanning() {
-  const d = await classeur.lire().catch(() => null);
+async function relirePlanning(nom = null) {
+  const d = await classeur.lire(nom).catch(() => null);
   brut = d;
   try { resultat = d ? analyser(d.entetes, d.lignes, new Date()) : null; } catch { resultat = null; }
   return resultat;
@@ -1186,6 +1210,7 @@ async function relirePlanning() {
 
 // Changement de feuille : l'assistant suit — il relit le nouveau tableau et le dit.
 async function surNouvelleFeuille() {
+  if (enMission) return; // la mission reste épinglée sur sa feuille de départ
   const frais = await relirePlanning();
   const nom = classeur.nomFeuille ?? "cette feuille";
   if (!frais) return void dire(`Feuille « ${nom} » : vide ou illisible — je n'y vois rien à analyser.`);
@@ -1216,9 +1241,12 @@ async function mission(demande) {
   const ctxFichiers = ctxPiecesTexte(attachees);
   rendrePieces();
   let attente = ajouter(el("p", { className: "reflexion", textContent: "En attente…" }));
+  enMission = true;
   try {
+    let feuilleMission = null; // feuille de départ : la mission n'y dévie pas si l'utilisateur change d'onglet
     for (let tour = 1; tour <= TOURS_MAX; tour++) {
-      const frais = await relirePlanning();
+      const frais = await relirePlanning(feuilleMission);
+      feuilleMission = classeur.cible;
       const ctxBase = classeur.t ? contexte(classeur.t, frais) : null;
       if (!ctxBase) { attente.remove(); return finir("La feuille active est vide — rien à analyser.", pile, demande); }
       let r;
@@ -1236,9 +1264,11 @@ async function mission(demande) {
       if (autonome) {
         for (let i = valides.length - 1; i >= 0; i--) {
           const a = valides[i];
-          if (!["ecrire", "formule"].includes(a.type) || a.plage) continue;
-          const lu = await classeur.lireAdresse(a.adresse).catch(() => null);
-          if (lu && String(lu.formule ?? "").startsWith("=")) {
+          if (!["ecrire", "formule"].includes(a.type)) continue;
+          const toucheFormule = a.plage
+            ? await classeur.plageAFormule(a.plage).catch(() => false)
+            : (await classeur.lireAdresse(a.adresse).catch(() => null))?.formule?.startsWith?.("=");
+          if (toucheFormule) {
             raisonsRefus.set(a, "la cellule contient une formule — le mode autonome ne l'écrase pas");
             valides.splice(i, 1); refusees.push(a);
           }
@@ -1262,6 +1292,7 @@ async function mission(demande) {
     }
     return finir("J'ai fait 5 étapes sans tout terminer — vérifie le résultat.", pile, demande);
   } finally {
+    enMission = false;
     // Plantage en cours de mission (Google coupé, erreur Excel…) : ce qui est déjà
     // appliqué doit pouvoir s'annuler — la carte « Tout annuler » apparaît quand même.
     if (pile.length && !pile.montree) {
@@ -1358,7 +1389,9 @@ function carteEcritureSiBesoin(q) {
 // ---------- Questions ----------
 function reponseGuidee(q) {
   const k = resultat?.kpi;
-  if (!k) return "Lance d'abord l'analyse avec le bouton en haut.";
+  if (!k) return classeur?.t?.lettres?.length
+    ? "J'ai lu le tableau de cette feuille — ce n'est pas un planning, mais pose-moi une question dessus (stats, tri, couleurs…)."
+    : "Lance d'abord l'analyse avec le bouton en haut.";
   const s = q.toLowerCase();
   if (s.includes("transporteur") || s.includes("ponctuel")) {
     const liste = Object.entries(k.parTransporteur);
@@ -1388,8 +1421,10 @@ function repondreStyle(s) {
   c.append(el("div", { className: "actions" },
     btn("Appliquer", async () => {
       terminer(c, "Mise en forme appliquée : couleurs des statuts, « Critique » en gras rouge, colonnes ajustées.");
-      try { await classeur.mettreEnForme(resultat.livraisons.length); }
-      catch (e) { dire(`Excel n'a pas pu appliquer la mise en forme (${e.message}).`, "erreur"); }
+      try {
+        const fait = await classeur.mettreEnForme(resultat.livraisons.length);
+        if (fait) avecAnnulation(c, [fait]);
+      } catch (e) { dire(`Excel n'a pas pu appliquer la mise en forme (${e.message}).`, "erreur"); }
     }, "pri"),
     btn("Non merci", () => terminer(c, "D'accord, je ne touche à rien."), "discret")));
   ajouter(c);
@@ -1665,6 +1700,10 @@ export function messageClient(liv) {
 const COULEURS = { live: "#E3D5F5", corrige: "#C6EFCE", erreur: "#FFC7CE" };
 const lettre = (n) => (n < 26 ? "" : lettre(Math.floor(n / 26) - 1)) + String.fromCharCode(65 + (n % 26));
 
+// .values ET .formulas lisent « +33 », « - rappel », « @x » comme des formules :
+// préfixe ' pour garder le texte tel quel (un nombre seul n'est pas concerné).
+const texte = (v) => (typeof v === "string" && /^\s*[+\-@]/.test(v) && !/^\s*[+-]?\d+([.,]\d+)?\s*$/.test(v) ? `'${v}` : v);
+
 export class ClasseurExcel {
   constructor() {
     this.entetes = [];
@@ -1680,9 +1719,11 @@ export class ClasseurExcel {
                       : ctx.workbook.worksheets.getActiveWorksheet();
   }
 
-  async lire() {
+  // nom = feuille à relire pendant une mission (épinglée) ; sinon la feuille active.
+  async lire(nom = null) {
     return Excel.run(async (ctx) => {
-      const ws = ctx.workbook.worksheets.getActiveWorksheet();
+      const ws = nom ? ctx.workbook.worksheets.getItem(nom)
+                     : ctx.workbook.worksheets.getActiveWorksheet();
       ws.load("name");
       const plage = ws.getUsedRange();
       // text = ce qu'affiche Excel (dates lisibles, pas 46379.5)
@@ -1692,21 +1733,36 @@ export class ClasseurExcel {
       this.nomFeuille = ws.name;
       this.autres = ctx.workbook.worksheets.items.map((w) => w.name).filter((n) => n !== ws.name);
       const vide = (r) => !r || r.every((v) => v === "" || v == null);
-      if (plage.values.every(vide)) return null; // feuille vide : getUsedRange renvoie quand même A1
-      // Ligne de titre au-dessus du tableau : ≤1 cellule remplie, ligne suivante pleine.
+      if (plage.values.every(vide)) {
+        // Feuille vide : vider le contexte — sinon l'IA continuerait à travailler sur le tableau précédent.
+        this.cible = ws.name; this.entetes = []; this.origine = { ligne: 0, col: 0 };
+        this.t = { feuille: ws.name, autres: this.autres, lettres: [], textes: [[]], ligneTitres: 1 };
+        return null;
+      }
+      // Titre(s) au-dessus du tableau : les vraies en-têtes sont la 1re ligne « pleine »
+      // suivie d'une ligne pleine aussi (gère titre seul, 2 colonnes, ligne vide).
       const nonVides = (r) => (r ?? []).filter((v) => v !== "" && v != null).length;
-      const decal = nonVides(plage.values[0]) <= 1 && nonVides(plage.values[1]) >= 3 ? 1 : 0;
+      const i = plage.values.slice(0, 10).findIndex((r, n) =>
+        nonVides(r) >= 2 && nonVides(plage.values[n + 1]) >= 2);
+      const decal = Math.max(0, i);
       this.origine = { ligne: plage.rowIndex + decal, col: plage.columnIndex };
       this.formules = plage.formulas.slice(decal);
       const lignes = plage.values.slice(decal);
       const [entetes = [], ...donnees] = lignes;
-      this.entetes = entetes.map((e) => String(e).trim());
+      // Deux colonnes du même nom : suffixe « (2) » pour que la 2e soit adressable (la 1re reste par défaut).
+      const vus = new Map();
+      this.entetes = entetes.map((e) => {
+        const n = String(e).trim(), v = (vus.get(n) ?? 0) + 1;
+        vus.set(n, v);
+        return v === 1 ? n : `${n} (${v})`;
+      });
       // Tableau générique pour le contexte IA : vrais n° de lignes + texte affiché.
       this.t = {
         feuille: ws.name, autres: this.autres,
-        lettres: this.entetes.map((_, i) => lettre(plage.columnIndex + i)),
+        lettres: this.entetes.map((_, j) => lettre(plage.columnIndex + j)),
         textes: plage.text.slice(decal),
         ligneTitres: this.origine.ligne + 1, // n° Excel de la ligne d'en-têtes
+        formules: this.formulesActives(),
       };
       this.cible = ws.name;
       return { entetes, lignes: donnees };
@@ -1742,7 +1798,7 @@ export class ClasseurExcel {
       const adresse = this.adresse(ligne, col);
       const c = this._ws(ctx).getRange(adresse);
       const avant = await this._snapshot(c, ctx);
-      c.values = [[valeur]];
+      c.values = [[texte(valeur)]];
       if (formatDate) c.numberFormat = [["dd/mm/yyyy hh:mm"]];
       await ctx.sync();
       return { adresse, snap: avant };
@@ -1800,7 +1856,7 @@ export class ClasseurExcel {
     return Excel.run(async (ctx) => {
       const c = this._ws(ctx).getRange(adresse);
       const avant = await this._snapshot(c, ctx);
-      if (estFormule) c.formulas = [[valeur]]; else c.values = [[valeur]];
+      if (estFormule) c.formulas = [[valeur]]; else c.values = [[texte(valeur)]];
       await ctx.sync();
       return avant;
     });
@@ -1811,7 +1867,11 @@ export class ClasseurExcel {
     return Excel.run(async (ctx) => {
       const ws = snap.feuille ? ctx.workbook.worksheets.getItem(snap.feuille) : this._ws(ctx);
       const c = ws.getRange(adresse);
-      if ("formule" in snap) c.formulas = [[snap.formule ?? ""]];
+      if ("formule" in snap) {
+        const v = snap.formule ?? "";
+        // Restaure le bon type : vraie formule par .formulas, texte par .values (+ échappement ')
+        if (String(v).startsWith("=")) c.formulas = [[v]]; else c.values = [[texte(v)]];
+      }
       if (snap.nombre) c.numberFormat = [[snap.nombre]];
       if ("fond" in snap) {
         if (snap.fond && snap.fond !== "#FFFFFF") c.format.fill.color = snap.fond;
@@ -1863,7 +1923,7 @@ export class ClasseurExcel {
     return Excel.run(async (ctx) => {
       const pl = this._ws(ctx).getRange(plage);
       const faits = await this._snapshotPlage(ctx, pl);
-      pl.formulas = Array.from({ length: pl.rowCount }, () => Array(pl.columnCount).fill(valeur));
+      pl.values = Array.from({ length: pl.rowCount }, () => Array(pl.columnCount).fill(texte(valeur)));
       await ctx.sync();
       return faits;
     });
@@ -1873,38 +1933,50 @@ export class ClasseurExcel {
   // La pile d'annulation accepte soit { adresse, snap }, soit { defaire }.
 
   // Restaure le contenu entier d'une plage (sert à annuler un tri).
-  async restaurerPlage(plage, formulas) {
+  // feuille = feuille où la plage a été lue : sans ça, annuler après un changement d'onglet écrase la mauvaise feuille.
+  async restaurerPlage(plage, formulas, feuille = null) {
     return Excel.run(async (ctx) => {
-      this._ws(ctx).getRange(plage).formulas = formulas;
+      const ws = feuille ? ctx.workbook.worksheets.getItem(feuille) : this._ws(ctx);
+      ws.getRange(plage).formulas = formulas.map((r) => r.map((v) =>
+        typeof v === "string" && !v.startsWith("=") ? texte(v) : v));
       await ctx.sync();
     });
   }
 
   async trier(plage, cleColonne, decroissant) {
     return Excel.run(async (ctx) => {
+      const feuille = this.cible;
       const pl = this._ws(ctx).getRange(plage);
-      pl.load("formulas,values,rowCount");
+      pl.load("formulas,values,rowCount,columnCount");
       await ctx.sync();
       const avant = pl.formulas; // état complet → le tri devient annulable
+      // Petites plages : on capture aussi les formats cellule par cellule,
+      // car le tri déplace les couleurs avec le contenu.
+      const faits = pl.rowCount * pl.columnCount <= 200 ? await this._snapshotPlage(ctx, pl) : null;
       // La 1re ligne = les en-têtes ? On trie la sous-plage en dessous, sinon ils partiraient dans les données.
+      // getResizedRange prend des ÉCARTS : -1 ligne, 0 colonne.
       const tete = (pl.values[0] ?? []).map((v) => String(v).trim());
       const cible = JSON.stringify(tete) === JSON.stringify(this.entetes)
-        ? pl.getOffsetRange(1, 0).getResizedRange(pl.rowCount - 1, tete.length)
+        ? pl.getOffsetRange(1, 0).getResizedRange(-1, 0)
         : pl;
       cible.sort.apply([{ key: cleColonne, ascending: !decroissant }]);
       await ctx.sync();
-      return { defaire: () => this.restaurerPlage(plage, avant) };
+      return { defaire: async () => {
+        await this.restaurerPlage(plage, avant, feuille);
+        for (const f of faits ?? []) await this.restaurerAdresse(f.adresse, f.snap);
+      } };
     });
   }
 
   async tableau(plage, nom) {
     return Excel.run(async (ctx) => {
+      const feuille = this.cible;
       const t = this._ws(ctx).tables.add(plage, true);
       if (nom) t.name = String(nom).replace(/\W/g, "_").slice(0, 50);
       t.load("name");
       await ctx.sync();
       return { defaire: () => Excel.run(async (c2) => {
-        this._ws(c2).tables.getItem(t.name).convertToRange();
+        c2.workbook.worksheets.getItem(feuille).tables.getItem(t.name).convertToRange();
         await c2.sync();
       }) };
     });
@@ -1912,12 +1984,18 @@ export class ClasseurExcel {
 
   async validerListe(plage, choix) {
     return Excel.run(async (ctx) => {
+      const feuille = this.cible;
+      const dv = this._ws(ctx).getRange(plage).dataValidation;
+      dv.load("rule");
+      await ctx.sync();
+      // On garde l'éventuelle liste déroulante existante : « Annuler » ne doit pas l'effacer.
+      const avant = dv.rule && Object.keys(dv.rule).length ? JSON.parse(JSON.stringify(dv.rule)) : null;
       // L'API veut des virgules dans « source », pas des « ; » du schéma IA.
-      this._ws(ctx).getRange(plage)
-         .dataValidation.rule = { list: { inCellDropDown: true, source: String(choix).split(";").join(",") } };
+      dv.rule = { list: { inCellDropDown: true, source: String(choix).split(";").join(",") } };
       await ctx.sync();
       return { defaire: () => Excel.run(async (c2) => {
-        this._ws(c2).getRange(plage).dataValidation.clear();
+        const dv2 = c2.workbook.worksheets.getItem(feuille).getRange(plage).dataValidation;
+        if (avant) dv2.rule = avant; else dv2.clear();
         await c2.sync();
       }) };
     });
@@ -1925,12 +2003,13 @@ export class ClasseurExcel {
 
   async filtrer(plage, cleColonne, valeurs) {
     return Excel.run(async (ctx) => {
+      const feuille = this.cible;
       const ws = this._ws(ctx);
       // autoFilter est sur la feuille, pas sur la plage (une plage n'a pas d'autoFilter).
       ws.autoFilter.apply(ws.getRange(plage), cleColonne, { filterOn: Excel.FilterOn.values, values: valeurs });
       await ctx.sync();
       return { defaire: () => Excel.run(async (c2) => {
-        this._ws(c2).autoFilter.clearCriteria();
+        c2.workbook.worksheets.getItem(feuille).autoFilter.clearCriteria();
         await c2.sync();
       }) };
     });
@@ -1942,7 +2021,7 @@ export class ClasseurExcel {
       cm.load("id");
       await ctx.sync();
       return { defaire: () => Excel.run(async (c2) => {
-        ctx.workbook.comments.getItem(cm.id).delete();
+        c2.workbook.comments.getItem(cm.id).delete();
         await c2.sync();
       }) };
     });
@@ -1952,13 +2031,14 @@ export class ClasseurExcel {
     const TYPES = { colonnes: Excel.ChartType.columnClustered, barres: Excel.ChartType.barClustered,
                     lignes: Excel.ChartType.line, secteurs: Excel.ChartType.pie };
     return Excel.run(async (ctx) => {
+      const feuille = this.cible;
       const ws = this._ws(ctx);
       const g = ws.charts.add(TYPES[variante] ?? Excel.ChartType.columnClustered, ws.getRange(plage), "Auto");
       if (titre) { g.title.text = String(titre); g.title.visible = true; }
       g.load("name");
       await ctx.sync();
       return { defaire: () => Excel.run(async (c2) => {
-        this._ws(c2).charts.getItem(g.name).delete();
+        c2.workbook.worksheets.getItem(feuille).charts.getItem(g.name).delete();
         await c2.sync();
       }) };
     });
@@ -1966,12 +2046,13 @@ export class ClasseurExcel {
 
   async figer(lignes, colonnes) {
     return Excel.run(async (ctx) => {
+      const feuille = this.cible;
       const fp = this._ws(ctx).freezePanes;
       if (lignes) fp.freezeRows(lignes);
       if (colonnes) fp.freezeColumns(colonnes);
       await ctx.sync();
       return { defaire: () => Excel.run(async (c2) => {
-        this._ws(c2).freezePanes.unfreeze();
+        c2.workbook.worksheets.getItem(feuille).freezePanes.unfreeze();
         await c2.sync();
       }) };
     });
@@ -1981,7 +2062,7 @@ export class ClasseurExcel {
   async creerFeuille(nom, contenu) {
     const lignes = contenu.split("\n").map((l) => l.split(";"));
     const largeur = Math.max(...lignes.map((l) => l.length));
-    const valeurs = lignes.map((l) => [...l, ...Array(largeur - l.length).fill("")]);
+    const valeurs = lignes.map((l) => [...l, ...Array(largeur - l.length).fill("")].map(texte));
     const nomFeuille = String(nom).trim();
     return Excel.run(async (ctx) => {
       const ws = ctx.workbook.worksheets.add(nomFeuille);
@@ -1993,6 +2074,16 @@ export class ClasseurExcel {
         c2.workbook.worksheets.getItem(nomFeuille).delete();
         await c2.sync();
       }) };
+    });
+  }
+
+  // true si une cellule de la plage contient une formule — le mode autonome refuse de l'écraser.
+  async plageAFormule(plage) {
+    return Excel.run(async (ctx) => {
+      const pl = this._ws(ctx).getRange(plage);
+      pl.load("formulas");
+      await ctx.sync();
+      return pl.formulas.some((r) => r.some((v) => typeof v === "string" && v.startsWith("=")));
     });
   }
 
@@ -2032,11 +2123,15 @@ export class ClasseurExcel {
   }
 
   // Mise en forme conditionnelle sur Statut + Priorité, comme generer_modele.py,
-  // puis ajuste la largeur des colonnes. Relançable : les règles sont remplacées.
+  // puis ajuste la largeur des colonnes. Renvoie { defaire } : les règles existantes
+  // (textComparison) sont capturées avant clearAll et restaurées à l'annulation.
+  // shortcut: les autres types de MFC (barres de données, échelles…) ne sont pas restaurés.
   async mettreEnForme(nbLignes) {
     return Excel.run(async (ctx) => {
+      const feuille = this.cible;
       const ws = this._ws(ctx);
-      const debut = this.origine.ligne + 1, fin = this.origine.ligne + nbLignes;
+      // origine.ligne = index 0 de l'en-tête → Excel : en-tête à origine.ligne+1, données ensuite.
+      const debut = this.origine.ligne + 2, fin = this.origine.ligne + 1 + nbLignes;
       const col = (nom) => { const i = this.entetes.indexOf(nom); return i < 0 ? null : lettre(this.origine.col + i); };
       const regle = (plage, texte, fond, encre, gras = false) => {
         const cf = plage.conditionalFormats.add(Excel.ConditionalFormatType.containsText);
@@ -2045,9 +2140,29 @@ export class ClasseurExcel {
         cf.textComparison.format.font.color = encre;
         if (gras) cf.textComparison.format.font.bold = true;
       };
+      // Snapshot des règles « contient du texte » existantes avant clearAll.
+      const capture = async (plage) => {
+        const cfs = plage.conditionalFormats;
+        cfs.load("items/type");
+        await ctx.sync();
+        const regles = [];
+        for (const cf of cfs.items) {
+          if (cf.type !== Excel.ConditionalFormatType.containsText) continue;
+          cf.textComparison.rule.load("text");
+          cf.textComparison.format.fill.load("color");
+          cf.textComparison.format.font.load("color,bold");
+          regles.push(cf);
+        }
+        await ctx.sync();
+        return regles.map((cf) => ({
+          texte: cf.textComparison.rule.text, fond: cf.textComparison.format.fill.color,
+          encre: cf.textComparison.format.font.color, gras: cf.textComparison.format.font.bold }));
+      };
+      const avant = []; // { plage: "A2:A16", regles }
       const s = col("Statut");
       if (s) {
         const plage = ws.getRange(`${s}${debut}:${s}${fin}`);
+        avant.push({ plage: `${s}${debut}:${s}${fin}`, regles: await capture(plage) });
         plage.conditionalFormats.clearAll();
         regle(plage, "Retard", "#FFC7CE", "#9C0006");
         regle(plage, "Litige", "#FFEB9C", "#9C6500");
@@ -2056,11 +2171,27 @@ export class ClasseurExcel {
       const p = col("Priorité");
       if (p) {
         const plage = ws.getRange(`${p}${debut}:${p}${fin}`);
+        avant.push({ plage: `${p}${debut}:${p}${fin}`, regles: await capture(plage) });
         plage.conditionalFormats.clearAll();
         regle(plage, "Critique", null, "#FF0000", true);
       }
       ws.getUsedRange().format.autofitColumns();
       await ctx.sync();
+      return { defaire: () => Excel.run(async (c2) => {
+        const ws2 = c2.workbook.worksheets.getItem(feuille);
+        for (const { plage, regles } of avant) {
+          const pl2 = ws2.getRange(plage);
+          pl2.conditionalFormats.clearAll();
+          for (const r of regles) {
+            const cf = pl2.conditionalFormats.add(Excel.ConditionalFormatType.containsText);
+            cf.textComparison.rule = { operator: Excel.ConditionalTextOperator.contains, text: r.texte };
+            if (r.fond && r.fond !== "#FFFFFF") cf.textComparison.format.fill.color = r.fond;
+            cf.textComparison.format.font.color = r.encre;
+            if (r.gras) cf.textComparison.format.font.bold = true;
+          }
+        }
+        await c2.sync();
+      }) };
     });
   }
 }
@@ -2156,6 +2287,20 @@ export class ClasseurDemo {
   adresse(ligne, col) {
     const i = ENTETES.indexOf(col);
     return i < 0 ? null : lettre(i) + ligne;
+  }
+
+  // Même contrat que ClasseurExcel.plageAFormule : le mode autonome refuse d'écraser une formule.
+  async plageAFormule(plage) {
+    const [a, b] = plage.split(":");
+    const de = (a) => ({ c: a.charCodeAt(0) - 65, l: parseInt(a.slice(1), 10) });
+    const p = de(a), q = de(b ?? a);
+    for (let l = Math.min(p.l, q.l); l <= Math.max(p.l, q.l); l++)
+      for (let c = Math.min(p.c, q.c); c <= Math.max(p.c, q.c); c++) {
+        const i = l - 2;
+        const v = i >= 0 && i < this.lignes.length ? this.lignes[i][c] : this.extras.get(lettre(c) + l);
+        if (typeof v === "string" && v.startsWith("=")) return true;
+      }
+    return false;
   }
 
   // Renvoie {adresse, snap} comme ClasseurExcel : corrections annulables aussi en démo.
@@ -2322,7 +2467,16 @@ export class ClasseurDemo {
     const titres = corps.insertRow();
     titres.className = "entetes";
     titres.append(Object.assign(document.createElement("th"), { textContent: "1" }));
-    ENTETES.forEach((e) => titres.insertCell().textContent = e);
+    ENTETES.forEach((e, j) => {
+      const td = titres.insertCell();
+      td.textContent = e;
+      const cle = lettre(j) + "1";
+      td.dataset.cellule = cle;
+      const st = this.styles.get(cle);
+      if (st?.fond) td.style.background = st.fond;
+      if (st?.encre) td.style.color = st.encre;
+      if (st?.gras) td.style.fontWeight = "700";
+    });
 
     const extraMax = Math.max(0, ...[...this.extras.keys()].map((k) => parseInt(k.slice(1), 10) - 2));
     const total = Math.max(this.lignes.length + 6, 22, this.lignes.length + extraMax + 4);
