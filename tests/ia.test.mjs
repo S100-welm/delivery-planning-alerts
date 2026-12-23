@@ -143,16 +143,16 @@ test("actionValide : nouveaux types (tri, tableau, validation, commentaire, grap
   assert.ok(!actionValide({ type: "tri", plage: "A2:I16" }));          // colonne obligatoire
   assert.ok(!actionValide({ type: "commentaire", adresse: "F3" }));   // texte obligatoire
   assert.ok(actionValide({ type: "feuille", nom: "Stats", contenu: "Transporteur;Retards\nGEODIS;3" }));
-  assert.ok(!actionValide({ type: "feuille", nom: "Stats" }));                    // contenu obligatoire
+  assert.ok(actionValide({ type: "feuille", nom: "Stats" }));                     // contenu optionnel → feuille vide
   assert.ok(!actionValide({ type: "feuille", nom: "A".repeat(31), contenu: "x" })); // nom trop long
   // contenu en tableau de lignes : normalisé en chaîne « ; » + « \n »
   const t = { type: "feuille", nom: "Stats", contenu: [["Transporteur", "Retards"], ["GEODIS", 3]] };
   assert.ok(actionValide(t));
   assert.strictEqual(t.contenu, "Transporteur;Retards\nGEODIS;3");
   // la raison du refus est enregistrée pour l'utilisateur
-  const mauvais = { type: "feuille", nom: "Stats" };
+  const mauvais = { type: "feuille", nom: "Stats", plage: "A1:B2" };
   actionValide(mauvais);
-  assert.ok(raisonsRefus.get(mauvais)?.includes("contenu"));
+  assert.ok(raisonsRefus.get(mauvais)?.includes("pas de cible"));
   // le contenu de « feuille » subit le même filtre que les formules
   const piege = { type: "feuille", nom: "Stats", contenu: "=WEBSERVICE(http://x);ok" };
   assert.ok(!actionValide(piege));

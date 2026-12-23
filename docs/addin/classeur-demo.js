@@ -220,8 +220,9 @@ export class ClasseurDemo {
   async grapher() { throw new Error("les graphiques ne sont pas disponibles dans la démo"); }
 
   // En démo pas de vraie feuille : le tableau est écrit sous le planning, visible.
-  async creerFeuille(nom, contenu) {
-    const lignes = contenu.split("\n").map((l) => l.split(";"));
+  async creerFeuille(nom, contenu = "") {
+    const lignes = String(contenu).split("\n").filter((l) => l.length).map((l) => l.split(";"));
+    if (!lignes.length) { this.extras.set("A" + (this.lignes.length + 3), `« ${nom} » (feuille vide créée)`); this.rendre(); return { defaire: async () => { this.extras.delete("A" + (this.lignes.length + 3)); this.rendre(); } }; }
     const base = this.lignes.length + 3;
     const ecrites = [];
     lignes.forEach((r, i) => r.forEach((v, j) => {

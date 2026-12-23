@@ -20,7 +20,7 @@ const SYSTEME = "Tu es un assistant Excel généraliste : tu déduis le sujet du
   "graphique {plage, variante \"colonnes|barres|lignes|secteurs\", titre} ; " +
   "filtre {plage, colonne, choix \"valeurs à garder séparées par ;\"} ; " +
   "figer {lignes, colonnes} (figer les volets) ; " +
-  "feuille {nom, contenu \"Titre1;Titre2\\nvaleur;valeur\"} (créer une NOUVELLE feuille avec un tableau complet, séparateur « ; », une ligne par \\n). " +
+  "feuille {nom, contenu \"Titre1;Titre2\\nvaleur;valeur\"} (créer une NOUVELLE feuille, optionnellement avec un tableau : séparateur « ; », une ligne par \\n — sans contenu = feuille vide). " +
   "Pour « crée un tableau », utilise feuille ; pour des valeurs différentes cellule par cellule, plusieurs actions ecrire. " +
   "Chaque ligne de données t'est donnée avec son VRAI n° de ligne Excel : pour viser une cellule, combine lettre de colonne + ce n° (ex. « F14 »). " +
   "Les formules sont TOUJOURS en anglais avec des VIRGULES (=COUNTIF, =SUM, =IF...) : Excel les affiche en français tout seul. " +
@@ -166,7 +166,7 @@ export function actionValide(a) {
       if (a.adresse || a.plage || cible) return refuse(a, "feuille : pas de cible, juste nom + contenu");
       if (typeof a.nom !== "string" || !/^[\wÀ-ÿ .-]{1,30}$/u.test(a.nom)) return refuse(a, `nom de feuille « ${a.nom} » invalide (lettres, ≤ 30)`);
       if (Array.isArray(a.contenu)) a.contenu = a.contenu.map((r) => (Array.isArray(r) ? r.join(";") : String(r))).join("\n");
-      if (typeof a.contenu !== "string" || !a.contenu.length) return refuse(a, "contenu manquant : chaîne « T;T\\nv;v » ou tableau de lignes");
+      a.contenu ??= ""; // sans contenu : feuille vide — « crée une nouvelle feuille » suffit
       // Le contenu contournerait le filtre des formules dangereuses : chaque cellule est vérifiée.
       if (a.contenu.split("\n").flatMap((l) => l.split(";")).some((v) => commeFormule(v) && FONCTIONS_INTERDITES.test(v)))
         return refuse(a, "formule interdite dans le contenu");

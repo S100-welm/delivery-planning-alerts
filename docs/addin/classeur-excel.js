@@ -364,16 +364,18 @@ export class ClasseurExcel {
     });
   }
 
-  // Crée une nouvelle feuille avec un tableau complet (contenu : « titre;titre\nval;val »).
-  async creerFeuille(nom, contenu) {
-    const lignes = contenu.split("\n").map((l) => l.split(";"));
-    const largeur = Math.max(...lignes.map((l) => l.length));
-    const valeurs = lignes.map((l) => [...l, ...Array(largeur - l.length).fill("")].map(texte));
+  // Crée une nouvelle feuille, optionnellement avec un tableau (contenu : « titre;titre\nval;val »).
+  async creerFeuille(nom, contenu = "") {
+    const lignes = String(contenu).split("\n").filter((l) => l.length).map((l) => l.split(";"));
     const nomFeuille = String(nom).trim();
     return Excel.run(async (ctx) => {
       const ws = ctx.workbook.worksheets.add(nomFeuille);
-      ws.getRangeByIndexes(0, 0, valeurs.length, largeur).values = valeurs;
-      ws.getRangeByIndexes(0, 0, 1, largeur).format.font.bold = true;
+      if (lignes.length) {
+        const largeur = Math.max(...lignes.map((l) => l.length));
+        const valeurs = lignes.map((l) => [...l, ...Array(largeur - l.length).fill("")].map(texte));
+        ws.getRangeByIndexes(0, 0, valeurs.length, largeur).values = valeurs;
+        ws.getRangeByIndexes(0, 0, 1, largeur).format.font.bold = true;
+      }
       await ctx.sync();
       // Annuler = supprimer la feuille que l'assistant vient de créer.
       return { defaire: () => Excel.run(async (c2) => {

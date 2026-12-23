@@ -500,7 +500,9 @@ async function decrire(a) {
     case "commentaire": verite = `${ou} : commentaire « ${a.texte} »`; break;
     case "graphique": verite = `graphique ${a.variante ?? "colonnes"} sur ${a.plage}${a.titre ? ` (« ${a.titre} »)` : ""}`; break;
     case "figer": verite = `figer ${a.lignes} ligne(s) et ${a.colonnes} colonne(s)`; break;
-    case "feuille": verite = `créer la feuille « ${a.nom} » avec un tableau de ${String(a.contenu).split("\n").length} lignes`; break;
+    case "feuille": verite = a.contenu
+      ? `créer la feuille « ${a.nom} » avec un tableau de ${String(a.contenu).split("\n").length} lignes`
+      : `créer la feuille vide « ${a.nom} »`; break;
     case "ecrire":
       verite = a.plage ? `${a.plage} : écrire « ${a.valeur} » dans chaque cellule` : await decrireCellule(ou, `« ${a.valeur} »`);
       break;
@@ -607,7 +609,7 @@ async function surNouvelleFeuille() {
 
 const formaterJournal = (j) => j.length ? "\nJournal de la mission :\n" + j.map((e) =>
   `Étape ${e.tour} : ` + (e.bilan.map((b) => `${b.ok ? "ok" : "ÉCHEC"} ${b.desc}`).join(" ; ") || "aucune action") +
-  (e.refusees ? ` ; ${e.refusees} action(s) refusée(s) par les garde-fous` : "")).join("\n") : "";
+  (e.refusees?.length ? ` ; refusées : ${e.refusees.join(", ")}` : "")).join("\n") : "";
 
 const memoire = () => historique.length ? "\nÉchanges récents :\n" +
   historique.slice(-6).map((e) => `« ${e.q} » → ${e.r}`).join("\n") : "";
@@ -667,11 +669,12 @@ async function mission(demande) {
         // Mode autonome : pas de carte de confirmation — tout est exécuté puis affiché avec « Tout annuler ».
         if (!autonome && !(await confirmerActions(valides))) return finir("Mission arrêtée.", pile, demande);
         const bilan = await executerEtVerifier(valides, pile);
-        journal.push({ tour, bilan, refusees: refusees.length });
+        journal.push({ tour, bilan, refusees: refusees.map((a) => `${a?.type} (${raisonsRefus.get(a) ?? "invalide"})`) });
         if (r.termine && !refusees.length && bilan.every((b) => b.ok)) return finir(r.reponse, pile, demande);
       } else {
-        journal.push({ tour, bilan: [], refusees: refusees.length });
-        if (r.termine) return finir(r.reponse, pile, demande);
+        journal.push({ tour, bilan: [], refusees: refusees.map((a) => `${a?.type} (${raisonsRefus.get(a) ?? "invalide"})`) });
+        // Des refus + « termine » : l'IA déclare fini alors que rien n'est passé — elle revoit son erreur au tour suivant.
+        if (r.termine && !refusees.length) return finir(r.reponse, pile, demande);
       }
       // Narration à chaque étape INTERMÉDIAIRE seulement — la dernière passe par finir (sinon doublon).
       if (r.reponse) dire(r.reponse);
