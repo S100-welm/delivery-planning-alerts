@@ -31,7 +31,7 @@ test("modèle introuvable : passe directement au secours", async () => {
 test("clé refusée : pas de nouvelle tentative", async () => {
   let n = 0;
   globalThis.fetch = async () => (n++, reponse(400));
-  await assert.rejects(demander("q", "ctx", "cle", "gemini-3.8-flash"), /clé refusée/);
+  await assert.rejects(demander("q", "ctx", "cle", "gemini-3.8-flash"), /refusée par Google/);
   assert.equal(n, 1);
 });
 
@@ -52,7 +52,7 @@ test("file : une requête à la fois, une erreur ne bloque pas la suivante", asy
     enVol--;
     return n === 1 ? reponse(400) : reponse(200, "OK");
   };
-  await assert.rejects(demanderEnFile(() => demander("1", "c", "k", "gemini-3.8-flash")), /clé refusée/);
+  await assert.rejects(demanderEnFile(() => demander("1", "c", "k", "gemini-3.8-flash")), /refusée par Google/);
   assert.equal((await demanderEnFile(() => demander("2", "c", "k", "gemini-3.8-flash"))).reponse, "OK");
   assert.equal(maxEnVol, 1);
 });
